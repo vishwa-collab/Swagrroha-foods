@@ -155,7 +155,7 @@ const Coupon = mongoose.models.Coupon || mongoose.model('Coupon', couponSchema);
 const LOYALTY_COUPON_DISCOUNT_VALUE = 5;   // 5% off
 const LOYALTY_COUPON_DISCOUNT_TYPE = 'percent';
 const LOYALTY_COUPON_MIN_ORDER = 200;       // Minimum bill of ₹200 required
-const LOYALTY_COUPON_VALIDITY_DAYS = 180;   // valid for minimum 6 months (180 days, single use)
+const LOYALTY_COUPON_VALIDITY_DAYS = 30;    // valid for 1 month (30 days, single use)
 
 // Pre-seeded 1-time welcome coupon (5% off on min bill ₹200)
 const WELCOME_COUPON = {
@@ -302,7 +302,7 @@ async function sendCouponRewardEmail({ name, email, phone, couponCode, discountV
       auth: { user: gmailUser, pass: gmailPass },
     });
     const discountText = discountType === 'percent' ? `${discountValue}%` : `₹${discountValue}`;
-    const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }) : '6 months';
+    const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }) : '1 month';
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Your Reward Coupon - PJR Swagruha Foods</title></head>
 <body style="margin:0;padding:20px;background:#fef3c7;font-family:Segoe UI,Arial,sans-serif;">
 <div style="max-width:600px;margin:0 auto;background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.10);border:2px solid #f59e0b;">
@@ -1532,7 +1532,7 @@ app.post('/api/coupons', async (req, res) => {
       minOrderValue: Number(minOrderValue) || 0,
       isActive: true,
       isUsed: false,
-      expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
+      expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       createdAt: new Date(),
     };
     if (isMongoConnected) {

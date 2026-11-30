@@ -1461,7 +1461,7 @@ export const AdminDashboard: React.FC = () => {
               <li>Generates a unique coupon code (e.g., <code className="font-mono bg-amber-100 px-1 rounded">THANK4114ABCD</code>)</li>
               <li>Sends it to the customer via email with instructions</li>
               <li>Gives <strong>5% off</strong> their next order (min bill ₹200) — single use only</li>
-              <li>Expires in minimum 6 months (180 days)</li>
+              <li>Expires in 1 month (30 days)</li>
             </ol>
           </div>
 
