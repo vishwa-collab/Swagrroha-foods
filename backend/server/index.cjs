@@ -290,19 +290,24 @@ async function generateLoyaltyCoupon(orderObj) {
 // Send coupon reward email
 async function sendCouponRewardEmail({ name, email, phone, couponCode, discountValue, discountType, minOrderValue, expiresAt, orderId }) {
   try {
-    const nodemailer = require('nodemailer');
-    const gmailUser = process.env.GMAIL_USER || process.env.SMTP_USER;
-    const gmailPass = process.env.GMAIL_PASS || process.env.SMTP_PASS;
-    if (!gmailUser || !gmailPass) {
-      console.log('⚠️ Email not configured, skipping coupon email');
-      return;
-    }
-    const transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: { user: gmailUser, pass: gmailPass },
-    });
+    const { dispatchEmail } = require('./emailService.cjs');
     const discountText = discountType === 'percent' ? `${discountValue}%` : `₹${discountValue}`;
     const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }) : '1 month';
+    const text = `Hi ${name},
+
+Thank you for your order #${orderId} with PJR Swagruha Foods!
+
+As a thank you gift, here is your exclusive 5% OFF reward coupon for your next order:
+
+🎟️ Coupon Code: ${couponCode}
+💰 Discount: ${discountText} OFF (Min bill ₹${minOrderValue})
+⏰ Valid for 1 month until: ${expiry}
+
+Order online anytime: https://pjrswagrooha.in
+
+Warm regards,
+PJR Swagruha Foods Team`;
+
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Your Reward Coupon - PJR Swagruha Foods</title></head>
 <body style="margin:0;padding:20px;background:#fef3c7;font-family:Segoe UI,Arial,sans-serif;">
 <div style="max-width:600px;margin:0 auto;background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.10);border:2px solid #f59e0b;">
@@ -322,7 +327,7 @@ async function sendCouponRewardEmail({ name, email, phone, couponCode, discountV
     </div>
     <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px;text-align:left;margin-bottom:20px;">
       <p style="margin:0 0 6px;font-size:13px;font-weight:800;color:#166534;">How to use:</p>
-      <p style="margin:0;font-size:13px;color:#15803d;line-height:1.6;">1. Visit our website and add items to cart<br>2. On the Cart page, enter code <strong style="font-family:monospace;">${couponCode}</strong><br>3. Click "Apply" to see your discount<br>4. Valid until <strong>${expiry}</strong></p>
+      <p style="margin:0;font-size:13px;color:#15803d;line-height:1.6;">1. Visit <a href="https://pjrswagrooha.in">pjrswagrooha.in</a> and add items to cart<br>2. On the Cart page, enter code <strong style="font-family:monospace;">${couponCode}</strong><br>3. Click "Apply" to see your discount<br>4. Valid for 1 month until <strong>${expiry}</strong></p>
     </div>
     <p style="margin:0;font-size:12px;color:#94a3b8;">Single use only. Cannot be combined with other offers.</p>
   </div>
@@ -332,13 +337,15 @@ async function sendCouponRewardEmail({ name, email, phone, couponCode, discountV
 </div>
 </body></html>`;
 
-    await transporter.sendMail({
-      from: `"PJR Swagruha Foods" <${gmailUser}>`,
-      to: email,
-      subject: `🎟️ Your Reward Coupon: ${couponCode} — ${discountText} off your next order!`,
+    const res = await dispatchEmail(
+      [email],
+      `🎟️ Your Reward Coupon: ${couponCode} — ${discountText} off your next order!`,
       html,
-    });
-    console.log(`✅ Coupon reward email sent to ${email} with code ${couponCode}`);
+      text
+    );
+    if (res && res.success) {
+      console.log(`✅ Coupon reward email sent to ${email} with code ${couponCode}`);
+    }
   } catch (e) {
     console.error('❌ Coupon email send failed:', e.message);
   }
