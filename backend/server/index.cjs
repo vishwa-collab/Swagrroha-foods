@@ -48,7 +48,12 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // ── Rate Limiting (protects server under high load without blocking concurrent legitimate users)
@@ -125,6 +130,32 @@ const orderSchema = new mongoose.Schema({
 });
 
 const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
+
+// ── Pending Checkout Order Schema (saved BEFORE Razorpay payment starts so no paid order is ever lost)
+const pendingOrderSchema = new mongoose.Schema({
+  orderId: { type: String, required: true, index: true },
+  razorpayOrderId: { type: String, index: true, sparse: true },
+  razorpayPaymentId: String,
+  orderData: mongoose.Schema.Types.Mixed,
+  finalized: { type: Boolean, default: false },
+  finalizedAt: Date,
+  createdAt: { type: Date, default: Date.now },
+}, { timestamps: true, strict: false });
+
+const PendingOrder = mongoose.models.PendingOrder || mongoose.model('PendingOrder', pendingOrderSchema);
+
+// ── Deleted Order Registry (prevents Razorpay auto-sync from resurrecting admin-deleted/test orders)
+const deletedOrderSchema = new mongoose.Schema({
+  orderId: { type: String, index: true },
+  utrNumber: { type: String, index: true },
+  razorpayOrderId: { type: String, index: true },
+  deletedAt: { type: Date, default: Date.now },
+});
+
+const DeletedOrder = mongoose.models.DeletedOrder || mongoose.model('DeletedOrder', deletedOrderSchema);
+
+let pendingOrders = [];
+let deletedOrderRefs = [];
 
 // ── Coupon Schema & Model
 const couponSchema = new mongoose.Schema({
@@ -847,6 +878,15 @@ app.delete('/api/orders/all', async (req, res) => {
   // Clear MongoDB
   if (isMongoConnected) {
     try {
+      const existingAll = await Order.find({}, { orderId: 1, utrNumber: 1, razorpayOrderId: 1 }).lean();
+      if (existingAll.length > 0) {
+        await DeletedOrder.insertMany(existingAll.map(o => ({
+          orderId: o.orderId,
+          utrNumber: o.utrNumber,
+          razorpayOrderId: o.razorpayOrderId,
+          deletedAt: new Date(),
+        }))).catch(() => {});
+      }
       const result = await Order.deleteMany({});
       mongoDeleted = result.deletedCount;
     } catch (e) {
@@ -856,6 +896,7 @@ app.delete('/api/orders/all', async (req, res) => {
   }
 
   // Clear in-memory store
+  orders.forEach(o => deletedOrderRefs.push({ orderId: o.orderId, utrNumber: o.utrNumber, razorpayOrderId: o.razorpayOrderId }));
   memoryDeleted = orders.length;
   orders = [];
 
@@ -934,76 +975,168 @@ async function persistOrder(order) {
 // ── Razorpay credentials
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID;
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET;
+const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET;
 
-// ── POST /api/create-razorpay-order ── create order server-side
-app.post('/api/create-razorpay-order', async (req, res) => {
-  try {
-    const { amount, orderId } = req.body;
-    if (!amount || isNaN(Number(amount)) || Number(amount) < 1) {
-      return res.status(400).json({ success: false, message: 'Invalid amount.' });
-    }
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
-    const order = await razorpay.orders.create({
-      amount: Math.round(Number(amount) * 100), // paise
-      currency: 'INR',
-      receipt: orderId || ('pjr_' + Date.now()),
-      notes: { business: 'PJR Swagruha Foods', contact: '8125154114' },
-    });
-    return res.json({ success: true, order, keyId: RAZORPAY_KEY_ID });
-  } catch (e) {
-    console.error('Razorpay create order error:', e);
-    return res.status(500).json({ success: false, message: e.error?.description || e.message || 'Could not create payment order.' });
+// Mutex map to avoid duplicate concurrent order finalization (handler vs webhook vs auto-sync)
+const inFlightFinalizations = new Map();
+
+// Helper: find already-saved order by orderId, razorpayPaymentId, or razorpayOrderId
+async function findExistingOrder({ orderId, razorpayOrderId, razorpayPaymentId }) {
+  const orClauses = [];
+  if (orderId) orClauses.push({ orderId });
+  if (razorpayPaymentId) {
+    orClauses.push({ utrNumber: razorpayPaymentId });
+    orClauses.push({ razorpayPaymentId });
   }
-});
+  if (razorpayOrderId) orClauses.push({ razorpayOrderId });
+  if (orClauses.length === 0) return null;
 
-// ── POST /api/verify-razorpay-payment ── verify signature server-side
-app.post('/api/verify-razorpay-payment', (req, res) => {
-  try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-      return res.status(400).json({ success: false, message: 'Missing payment fields.' });
+  if (isMongoConnected) {
+    try {
+      const found = await Order.findOne({ $or: orClauses }).lean();
+      if (found) return found;
+    } catch (e) {
+      console.error('Error checking existing order in MongoDB:', e.message);
     }
-    const expected = crypto
-      .createHmac('sha256', RAZORPAY_KEY_SECRET)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-    if (expected !== razorpay_signature) {
-      return res.status(400).json({ success: false, message: 'Payment signature invalid. Possible fraud attempt.' });
-    }
-    return res.json({ success: true, message: 'Payment verified successfully.' });
-  } catch (e) {
-    console.error('Razorpay verify error:', e);
-    return res.status(500).json({ success: false, message: 'Verification failed.' });
   }
-});
+  return orders.find(o =>
+    (orderId && o.orderId === orderId) ||
+    (razorpayPaymentId && (o.utrNumber === razorpayPaymentId || o.razorpayPaymentId === razorpayPaymentId)) ||
+    (razorpayOrderId && o.razorpayOrderId === razorpayOrderId)
+  ) || null;
+}
 
-// ── POST /api/orders — place new order via Direct Scanner / UPI & trigger notifications
-app.post('/api/orders', orderLimiter, async (req, res) => {
-  try {
-    const order = req.body;
-    if (!order || !order.orderId) {
-      return res.status(400).json({ error: 'Invalid order data received' });
+// Helper: check if an order/payment was intentionally deleted by admin
+async function isOrderDeletedByAdmin({ orderId, razorpayPaymentId, razorpayOrderId }) {
+  const orClauses = [];
+  if (orderId) orClauses.push({ orderId });
+  if (razorpayPaymentId) orClauses.push({ utrNumber: razorpayPaymentId });
+  if (razorpayOrderId) orClauses.push({ razorpayOrderId });
+  if (orClauses.length === 0) return false;
+
+  if (isMongoConnected) {
+    try {
+      const deleted = await DeletedOrder.findOne({ $or: orClauses }).lean();
+      if (deleted) return true;
+    } catch (e) { }
+  }
+  return deletedOrderRefs.some(d =>
+    (orderId && d.orderId === orderId) ||
+    (razorpayPaymentId && d.utrNumber === razorpayPaymentId) ||
+    (razorpayOrderId && d.razorpayOrderId === razorpayOrderId)
+  );
+}
+
+// Helper: save pending checkout payload before Razorpay Checkout opens
+async function savePendingOrder({ orderId, razorpayOrderId, orderData }) {
+  if (!orderId && !razorpayOrderId) return;
+  const doc = {
+    orderId: orderId || ('PJR-' + Date.now()),
+    razorpayOrderId,
+    orderData,
+    finalized: false,
+    createdAt: new Date(),
+  };
+  if (isMongoConnected) {
+    try {
+      const query = razorpayOrderId ? { razorpayOrderId } : { orderId: doc.orderId };
+      await PendingOrder.findOneAndUpdate(query, { $set: doc }, { upsert: true, new: true });
+    } catch (e) {
+      console.error('Error saving PendingOrder to MongoDB:', e.message);
+    }
+  }
+  pendingOrders = pendingOrders.filter(p =>
+    p.orderId !== doc.orderId && (!razorpayOrderId || p.razorpayOrderId !== razorpayOrderId)
+  );
+  pendingOrders.unshift(doc);
+  if (pendingOrders.length > 200) pendingOrders = pendingOrders.slice(0, 200);
+}
+
+// Helper: retrieve PendingOrder by razorpayOrderId or orderId
+async function findPendingOrder({ orderId, razorpayOrderId }) {
+  const orClauses = [];
+  if (razorpayOrderId) orClauses.push({ razorpayOrderId });
+  if (orderId) orClauses.push({ orderId });
+  if (orClauses.length === 0) return null;
+
+  if (isMongoConnected) {
+    try {
+      const found = await PendingOrder.findOne({ $or: orClauses }).lean();
+      if (found) return found;
+    } catch (e) { }
+  }
+  return pendingOrders.find(p =>
+    (razorpayOrderId && p.razorpayOrderId === razorpayOrderId) ||
+    (orderId && p.orderId === orderId)
+  ) || null;
+}
+
+// Helper: idempotently finalize a paid order (persists to DB, updates coupon, sends WhatsApp & Email ONCE)
+async function finalizePaidOrder({
+  orderData,
+  orderId,
+  razorpayOrderId,
+  razorpayPaymentId,
+  paymentMethod,
+  createdAt,
+  skipNotifications = false,
+}) {
+  const lockKey = razorpayPaymentId || razorpayOrderId || orderId;
+  if (lockKey && inFlightFinalizations.has(lockKey)) {
+    return inFlightFinalizations.get(lockKey);
+  }
+
+  const runPromise = (async () => {
+    const existing = await findExistingOrder({ orderId, razorpayOrderId, razorpayPaymentId });
+    if (existing) {
+      return {
+        alreadyExists: true,
+        order: existing,
+        rewardCouponCode: existing.rewardCouponCode || null,
+        notificationResults: null,
+      };
     }
 
-    // Check for duplicate UTR only if an actual numeric UTR is provided
-    const utrPattern = /^\d{12,22}$/;
-    if (order.utrNumber && utrPattern.test(order.utrNumber.trim())) {
-      const duplicate = await isUtrDuplicate(order.utrNumber, order.orderId);
-      if (duplicate) {
-        return res.status(400).json({ error: 'Duplicate UTR / Transaction ID detected. Each UTR must be unique.' });
+    let baseOrder = orderData && typeof orderData === 'object' ? { ...orderData } : null;
+    if (!baseOrder || !baseOrder.items || baseOrder.items.length === 0) {
+      const pending = await findPendingOrder({ orderId, razorpayOrderId });
+      if (pending && pending.orderData) {
+        baseOrder = { ...pending.orderData, ...(baseOrder || {}) };
       }
     }
 
+    const resolvedOrderId = baseOrder?.orderId || orderId || ('PJR-' + Math.floor(100000 + Math.random() * 900000));
+
     const finalOrder = {
-      ...order,
-      status: order.status || 'PLACED',
-      paymentStatus: 'PAID_VIA_UPI',
-      createdAt: order.createdAt || new Date().toISOString()
+      ...(baseOrder || {}),
+      orderId: resolvedOrderId,
+      status: baseOrder?.status || 'PLACED',
+      paymentStatus: baseOrder?.paymentStatus || 'VERIFIED_PAID',
+      paymentMethod: paymentMethod || baseOrder?.paymentMethod || 'Razorpay (UPI/Card/NetBanking)',
+      utrNumber: razorpayPaymentId || baseOrder?.utrNumber || 'DIRECT_UPI_PAYMENT',
+      razorpayOrderId: razorpayOrderId || baseOrder?.razorpayOrderId,
+      razorpayPaymentId: razorpayPaymentId || baseOrder?.razorpayPaymentId,
+      createdAt: createdAt || baseOrder?.createdAt || new Date().toISOString(),
     };
 
     await persistOrder(finalOrder);
 
-    // If a coupon code was used, mark it as used immediately (strictly one-time use)
+    // Mark PendingOrder as finalized
+    if (isMongoConnected && (razorpayOrderId || resolvedOrderId)) {
+      try {
+        const pQuery = razorpayOrderId ? { razorpayOrderId } : { orderId: resolvedOrderId };
+        await PendingOrder.updateOne(pQuery, {
+          $set: { finalized: true, finalizedAt: new Date(), razorpayPaymentId: razorpayPaymentId || undefined }
+        });
+      } catch (e) { }
+    }
+    pendingOrders = pendingOrders.map(p =>
+      (p.orderId === resolvedOrderId || (razorpayOrderId && p.razorpayOrderId === razorpayOrderId))
+        ? { ...p, finalized: true }
+        : p
+    );
+
+    // Mark applied coupon as used immediately (strictly one-time use)
     if (finalOrder.couponCode) {
       const cleanCode = finalOrder.couponCode.trim().toUpperCase();
       if (isMongoConnected) {
@@ -1022,29 +1155,421 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       }
     }
 
-    // "if new order new cupon": Generate a new 10% coupon for the customer's next order
-    const nextOrderCoupon = await generateNewOrderCoupon(finalOrder);
+    // Generate a 5% coupon for the customer's next order (with duplicate guard)
+    let nextOrderCoupon = null;
+    if (isMongoConnected) {
+      try {
+        nextOrderCoupon = await Coupon.findOne({ createdForOrderId: finalOrder.orderId }).lean();
+      } catch (e) { }
+    } else {
+      nextOrderCoupon = coupons.find(c => c.createdForOrderId === finalOrder.orderId) || null;
+    }
+    if (!nextOrderCoupon) {
+      nextOrderCoupon = await generateNewOrderCoupon(finalOrder);
+    }
     if (nextOrderCoupon) {
       finalOrder.rewardCouponCode = nextOrderCoupon.code;
     }
 
-    // Fire all three automatically in parallel:
-    //  1. WhatsApp notification to OWNER (via CallMeBot)
-    //  2. WhatsApp receipt to CUSTOMER (via UltraMsg / Meta / Twilio)
-    //  3. Email receipt to CUSTOMER (via Gmail SMTP / Resend / Brevo)
-    const [ownerWhatsappResult, customerWhatsappResult, emailResult] = await Promise.allSettled([
-      sendWhatsAppNotification(finalOrder),
-      sendCustomerWhatsAppReceipt(finalOrder),
-      sendCustomerEmailReceipt(finalOrder),
-    ]);
+    let notificationResults = null;
+    if (!skipNotifications) {
+      const [ownerWhatsappResult, customerWhatsappResult, emailResult] = await Promise.allSettled([
+        sendWhatsAppNotification(finalOrder),
+        sendCustomerWhatsAppReceipt(finalOrder),
+        sendCustomerEmailReceipt(finalOrder),
+      ]);
 
-    return res.status(201).json({
-      success: true,
-      orderId: finalOrder.orderId,
+      const emailVal = emailResult.value || { success: false, message: emailResult.reason?.message };
+      finalOrder.receiptEmailSent = !!emailVal?.success;
+      finalOrder.receiptEmailStatus = emailVal?.success ? 'SENT' : 'FAILED';
+      finalOrder.receiptEmailSentAt = emailVal?.success ? new Date().toISOString() : null;
+      finalOrder.receiptEmailError = emailVal?.success ? null : (emailVal?.error || emailVal?.message || null);
+
+      notificationResults = {
+        ownerWhatsapp: ownerWhatsappResult.value || ownerWhatsappResult.reason?.message,
+        customerWhatsapp: customerWhatsappResult.value || customerWhatsappResult.reason?.message,
+        email: emailVal,
+      };
+    }
+
+    // Update persisted order with rewardCouponCode & email delivery status
+    await persistOrder(finalOrder);
+
+    return {
+      alreadyExists: false,
+      order: finalOrder,
       rewardCouponCode: nextOrderCoupon ? nextOrderCoupon.code : null,
-      ownerWhatsapp: ownerWhatsappResult.value || ownerWhatsappResult.reason?.message,
-      customerWhatsapp: customerWhatsappResult.value || customerWhatsappResult.reason?.message,
-      email: emailResult.value || emailResult.reason?.message,
+      notificationResults,
+    };
+  })();
+
+  if (lockKey) inFlightFinalizations.set(lockKey, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    if (lockKey) inFlightFinalizations.delete(lockKey);
+  }
+}
+
+// Helper: build fallback order payload when only Razorpay payment/order objects exist
+function buildFallbackOrderFromRazorpay(payment, rzpOrder) {
+  const notes = { ...(rzpOrder?.notes || {}), ...(payment?.notes || {}) };
+  const resolvedOrderId = rzpOrder?.receipt || notes.order_id || ('PJR-' + payment.id.slice(-6).toUpperCase());
+  const amountRs = Math.round(Number(payment.amount || 0) / 100);
+  const rawContact = (payment.contact || notes.phone || '').toString().replace(/^\+?91/, '').trim();
+  const createdIso = payment.created_at ? new Date(payment.created_at * 1000).toISOString() : new Date().toISOString();
+
+  return {
+    orderId: resolvedOrderId,
+    customer: {
+      name: notes.customer_name || 'Razorpay Customer',
+      phone: rawContact || 'Check Razorpay Dashboard',
+      email: (payment.email || notes.email || '').trim(),
+      areaId: notes.area_id || 'synced',
+      address: notes.address || 'Check Razorpay / Call Customer for Delivery Address',
+    },
+    area: {
+      id: notes.area_id || 'synced',
+      name: notes.area_name || 'Synced from Razorpay',
+      tier: 'Far',
+      charge: 0,
+      estimatedDeliveryText: 'Scheduled Delivery • 1–2 Days',
+    },
+    items: [
+      {
+        cartItemId: 'razorpay-recovered-' + payment.id,
+        product: {
+          id: 'razorpay-recovered',
+          name: `Paid via Razorpay (${payment.method ? payment.method.toUpperCase() : 'Online'}) — Check Razorpay / Customer`,
+          category: 'Sweet',
+        },
+        selectedWeightLabel: 'Auto-Recovered Order',
+        unitPrice: amountRs,
+        quantity: 1,
+      },
+    ],
+    subtotal: amountRs,
+    deliveryCharge: 0,
+    couponDiscount: 0,
+    totalAmount: amountRs,
+    deliveryDate: {
+      dayOfWeekName: 'Scheduled',
+      formattedDate: 'Next Available Delivery (1–2 Days)',
+    },
+    status: 'PLACED',
+    paymentStatus: 'VERIFIED_PAID',
+    paymentMethod: `Razorpay (${payment.method ? payment.method.toUpperCase() : 'UPI/Card/NetBanking'})`,
+    utrNumber: payment.id,
+    razorpayOrderId: payment.order_id,
+    razorpayPaymentId: payment.id,
+    recoveredFromRazorpay: true,
+    createdAt: createdIso,
+  };
+}
+
+// Helper: auto-reconcile any captured Razorpay payments that missed the browser callback
+let lastRazorpaySyncAt = 0;
+let isRazorpaySyncRunning = false;
+
+async function syncMissingRazorpayPayments({ force = false, lookbackDays = 7 } = {}) {
+  if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) return { synced: 0, checked: 0 };
+  const nowMs = Date.now();
+  if (!force && (isRazorpaySyncRunning || (nowMs - lastRazorpaySyncAt < 45 * 1000))) {
+    return { synced: 0, checked: 0, skipped: true };
+  }
+
+  isRazorpaySyncRunning = true;
+  lastRazorpaySyncAt = nowMs;
+
+  try {
+    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
+    const sinceUnix = Math.floor((nowMs - lookbackDays * 24 * 60 * 60 * 1000) / 1000);
+    const listResp = await razorpay.payments.all({ count: 30, from: sinceUnix });
+    const payments = Array.isArray(listResp?.items) ? listResp.items : [];
+
+    let synced = 0;
+    for (const p of payments) {
+      if (!p || p.status !== 'captured') continue;
+
+      const existing = await findExistingOrder({
+        orderId: p.notes?.order_id,
+        razorpayOrderId: p.order_id,
+        razorpayPaymentId: p.id,
+      });
+      if (existing) continue;
+
+      let rzpOrder = null;
+      let pending = await findPendingOrder({ orderId: p.notes?.order_id, razorpayOrderId: p.order_id });
+      if (!pending && p.order_id) {
+        try {
+          rzpOrder = await razorpay.orders.fetch(p.order_id);
+          if (rzpOrder?.receipt) {
+            const byReceiptExisting = await findExistingOrder({ orderId: rzpOrder.receipt });
+            if (byReceiptExisting) continue;
+            pending = await findPendingOrder({ orderId: rzpOrder.receipt, razorpayOrderId: p.order_id });
+          }
+        } catch (e) { }
+      }
+
+      const candidateOrderId = pending?.orderId || rzpOrder?.receipt || p.notes?.order_id;
+      const wasDeleted = await isOrderDeletedByAdmin({
+        orderId: candidateOrderId,
+        razorpayPaymentId: p.id,
+        razorpayOrderId: p.order_id,
+      });
+      if (wasDeleted) continue;
+
+      const orderPayload = pending?.orderData || buildFallbackOrderFromRazorpay(p, rzpOrder);
+      const ageHours = (nowMs / 1000 - (p.created_at || nowMs / 1000)) / 3600;
+      const shouldNotify = ageHours <= 48; // Notify automatically for payments within last 48h
+
+      const res = await finalizePaidOrder({
+        orderData: orderPayload,
+        orderId: candidateOrderId,
+        razorpayOrderId: p.order_id,
+        razorpayPaymentId: p.id,
+        paymentMethod: `Razorpay (${p.method ? p.method.toUpperCase() : 'UPI/Card/NetBanking'})`,
+        createdAt: p.created_at ? new Date(p.created_at * 1000).toISOString() : undefined,
+        skipNotifications: !shouldNotify,
+      });
+
+      if (res && !res.alreadyExists) {
+        synced++;
+        console.log(`🔄 Auto-synced missing Razorpay payment ${p.id} -> Order #${res.order.orderId}`);
+      }
+    }
+
+    return { synced, checked: payments.length };
+  } catch (e) {
+    console.warn('⚠️ Razorpay auto-sync notice:', e.message);
+    return { synced: 0, checked: 0, error: e.message };
+  } finally {
+    isRazorpaySyncRunning = false;
+  }
+}
+
+// ── POST /api/create-razorpay-order ── create order server-side & persist PendingOrder draft
+app.post('/api/create-razorpay-order', async (req, res) => {
+  try {
+    const { amount, orderId, orderData } = req.body;
+    if (!amount || isNaN(Number(amount)) || Number(amount) < 1) {
+      return res.status(400).json({ success: false, message: 'Invalid amount.' });
+    }
+    const resolvedOrderId = orderId || ('PJR-' + Math.floor(100000 + Math.random() * 900000));
+    const customer = orderData?.customer || {};
+    const area = orderData?.area || {};
+
+    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
+    const order = await razorpay.orders.create({
+      amount: Math.round(Number(amount) * 100), // paise
+      currency: 'INR',
+      receipt: resolvedOrderId,
+      notes: {
+        business: 'PJR Swagruha Foods',
+        order_id: String(resolvedOrderId).slice(0, 240),
+        customer_name: String(customer.name || '').slice(0, 240),
+        phone: String(customer.phone || '').slice(0, 240),
+        email: String(customer.email || '').slice(0, 240),
+        area_id: String(area.id || customer.areaId || '').slice(0, 100),
+        area_name: String(area.name || '').slice(0, 240),
+        address: String(customer.address || '').slice(0, 240),
+      },
+    });
+
+    if (orderData) {
+      await savePendingOrder({
+        orderId: resolvedOrderId,
+        razorpayOrderId: order.id,
+        orderData: { ...orderData, orderId: resolvedOrderId, razorpayOrderId: order.id },
+      });
+    }
+
+    return res.json({ success: true, order, keyId: RAZORPAY_KEY_ID });
+  } catch (e) {
+    console.error('Razorpay create order error:', e);
+    return res.status(500).json({ success: false, message: e.error?.description || e.message || 'Could not create payment order.' });
+  }
+});
+
+// ── POST /api/verify-razorpay-payment ── verify signature & atomically finalize order server-side
+app.post('/api/verify-razorpay-payment', async (req, res) => {
+  try {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId, orderData } = req.body;
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ success: false, message: 'Missing payment fields.' });
+    }
+    const expected = crypto
+      .createHmac('sha256', RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+    if (expected !== razorpay_signature) {
+      return res.status(400).json({ success: false, message: 'Payment signature invalid. Possible fraud attempt.' });
+    }
+
+    // Immediately save & notify server-side if orderData or PendingOrder is available
+    let orderSaved = false;
+    let savedResult = null;
+    const pending = await findPendingOrder({ orderId, razorpayOrderId: razorpay_order_id });
+    if (orderData || pending?.orderData) {
+      savedResult = await finalizePaidOrder({
+        orderData: orderData || pending?.orderData,
+        orderId: orderId || pending?.orderId,
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: razorpay_payment_id,
+        paymentMethod: 'Razorpay (UPI/Card/NetBanking)',
+      });
+      orderSaved = true;
+    }
+
+    return res.json({
+      success: true,
+      message: 'Payment verified successfully.',
+      orderSaved,
+      orderId: savedResult?.order?.orderId || orderId || pending?.orderId || null,
+      rewardCouponCode: savedResult?.rewardCouponCode || null,
+      order: savedResult?.order || null,
+    });
+  } catch (e) {
+    console.error('Razorpay verify error:', e);
+    return res.status(500).json({ success: false, message: 'Verification failed.' });
+  }
+});
+
+// ── GET /api/razorpay-order-status/:razorpayOrderId ── checks if a pending Razorpay order was paid (handles mobile tab reload/switch)
+app.get('/api/razorpay-order-status/:razorpayOrderId', async (req, res) => {
+  try {
+    const { razorpayOrderId } = req.params;
+    if (!razorpayOrderId) return res.status(400).json({ paid: false, error: 'razorpayOrderId required' });
+
+    const existing = await findExistingOrder({ razorpayOrderId });
+    if (existing) {
+      return res.json({ paid: true, order: existing, rewardCouponCode: existing.rewardCouponCode || null });
+    }
+
+    if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
+      return res.json({ paid: false });
+    }
+
+    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
+    const paymentsResp = await razorpay.orders.fetchPayments(razorpayOrderId);
+    const items = Array.isArray(paymentsResp?.items) ? paymentsResp.items : [];
+    const captured = items.find(p => p.status === 'captured');
+
+    if (!captured) {
+      return res.json({ paid: false });
+    }
+
+    const pending = await findPendingOrder({ razorpayOrderId });
+    let rzpOrder = null;
+    if (!pending) {
+      try { rzpOrder = await razorpay.orders.fetch(razorpayOrderId); } catch (e) { }
+    }
+    const orderPayload = pending?.orderData || buildFallbackOrderFromRazorpay(captured, rzpOrder);
+
+    const finalized = await finalizePaidOrder({
+      orderData: orderPayload,
+      orderId: pending?.orderId || orderPayload.orderId,
+      razorpayOrderId,
+      razorpayPaymentId: captured.id,
+      paymentMethod: `Razorpay (${captured.method ? captured.method.toUpperCase() : 'UPI/Card/NetBanking'})`,
+    });
+
+    return res.json({
+      paid: true,
+      order: finalized.order,
+      rewardCouponCode: finalized.rewardCouponCode || null,
+    });
+  } catch (e) {
+    console.error('Error checking Razorpay order status:', e.message);
+    return res.status(500).json({ paid: false, error: e.message });
+  }
+});
+
+// ── POST /api/razorpay-webhook ── server-to-server Razorpay payment capture webhook
+app.post('/api/razorpay-webhook', async (req, res) => {
+  try {
+    if (RAZORPAY_WEBHOOK_SECRET) {
+      const signature = req.headers['x-razorpay-signature'];
+      const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body);
+      const expected = crypto.createHmac('sha256', RAZORPAY_WEBHOOK_SECRET).update(rawBody).digest('hex');
+      if (!signature || signature !== expected) {
+        console.warn('⚠️ Invalid Razorpay webhook signature');
+        return res.status(400).json({ success: false, message: 'Invalid signature' });
+      }
+    }
+
+    const event = req.body?.event;
+    if (event === 'payment.captured' || event === 'order.paid') {
+      const payment = req.body?.payload?.payment?.entity;
+      const rzpOrder = req.body?.payload?.order?.entity || null;
+      if (payment && payment.id) {
+        const pending = await findPendingOrder({
+          orderId: rzpOrder?.receipt || payment.notes?.order_id,
+          razorpayOrderId: payment.order_id,
+        });
+        const orderPayload = pending?.orderData || buildFallbackOrderFromRazorpay(payment, rzpOrder);
+        await finalizePaidOrder({
+          orderData: orderPayload,
+          orderId: pending?.orderId || orderPayload.orderId,
+          razorpayOrderId: payment.order_id,
+          razorpayPaymentId: payment.id,
+          paymentMethod: `Razorpay (${payment.method ? payment.method.toUpperCase() : 'UPI/Card/NetBanking'})`,
+        });
+        console.log(`✅ Razorpay webhook processed payment ${payment.id}`);
+      }
+    }
+    return res.json({ status: 'ok' });
+  } catch (e) {
+    console.error('❌ Razorpay webhook error:', e.message);
+    return res.status(500).json({ status: 'error', message: e.message });
+  }
+});
+
+// ── POST /api/admin/sync-razorpay ── manually trigger Razorpay reconciliation
+app.post('/api/admin/sync-razorpay', async (req, res) => {
+  const result = await syncMissingRazorpayPayments({ force: true, lookbackDays: 14 });
+  return res.json({ success: true, ...result });
+});
+
+// ── POST /api/orders — place new order (idempotent if already finalized by verify/webhook/sync)
+app.post('/api/orders', orderLimiter, async (req, res) => {
+  try {
+    const order = req.body;
+    if (!order || !order.orderId) {
+      return res.status(400).json({ error: 'Invalid order data received' });
+    }
+
+    // Check for duplicate UTR only if an actual numeric UTR is provided
+    const utrPattern = /^\d{12,22}$/;
+    if (order.utrNumber && utrPattern.test(order.utrNumber.trim())) {
+      const duplicate = await isUtrDuplicate(order.utrNumber, order.orderId);
+      if (duplicate) {
+        return res.status(400).json({ error: 'Duplicate UTR / Transaction ID detected. Each UTR must be unique.' });
+      }
+    }
+
+    const result = await finalizePaidOrder({
+      orderData: {
+        ...order,
+        status: order.status || 'PLACED',
+        paymentStatus: order.paymentStatus || 'PAID_VIA_UPI',
+        createdAt: order.createdAt || new Date().toISOString(),
+      },
+      orderId: order.orderId,
+      razorpayOrderId: order.razorpayOrderId,
+      razorpayPaymentId: order.utrNumber && order.utrNumber.startsWith('pay_') ? order.utrNumber : order.razorpayPaymentId,
+      paymentMethod: order.paymentMethod,
+      createdAt: order.createdAt,
+    });
+
+    return res.status(result.alreadyExists ? 200 : 201).json({
+      success: true,
+      alreadySaved: !!result.alreadyExists,
+      orderId: result.order.orderId,
+      rewardCouponCode: result.rewardCouponCode || null,
+      ownerWhatsapp: result.notificationResults?.ownerWhatsapp || null,
+      customerWhatsapp: result.notificationResults?.customerWhatsapp || null,
+      email: result.notificationResults?.email || null,
     });
   } catch (err) {
     console.error('❌ Error processing /api/orders:', err);
@@ -1052,8 +1577,9 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
   }
 });
 
-// GET /api/orders — fetch all orders for admin dashboard
+// GET /api/orders — fetch all orders (also runs throttled Razorpay reconciliation)
 app.get('/api/orders', async (req, res) => {
+  await syncMissingRazorpayPayments().catch(() => {});
   if (isMongoConnected) {
     try {
       const mongoOrders = await Order.find().sort({ createdAt: -1 }).lean();
@@ -1405,10 +1931,24 @@ const handleDeleteOrder = async (req, res) => {
     const { orderId } = req.params;
     if (!orderId) return res.status(400).json({ error: 'Order ID is required' });
 
+    const memTarget = orders.find(o => o.orderId === orderId);
     if (isMongoConnected) {
+      const dbTarget = await Order.findOne({ orderId }).lean();
+      if (dbTarget) {
+        await DeletedOrder.create({
+          orderId: dbTarget.orderId,
+          utrNumber: dbTarget.utrNumber,
+          razorpayOrderId: dbTarget.razorpayOrderId,
+        }).catch(() => {});
+      }
       await Order.deleteOne({ orderId });
       console.log(`🗑️ Removed order #${orderId} from MongoDB`);
     }
+    deletedOrderRefs.push({
+      orderId,
+      utrNumber: memTarget?.utrNumber,
+      razorpayOrderId: memTarget?.razorpayOrderId,
+    });
     orders = orders.filter(o => o.orderId !== orderId);
     return res.json({ success: true, message: `Order #${orderId} removed successfully` });
   } catch (e) {
@@ -1424,9 +1964,19 @@ app.delete('/api/admin/orders/:orderId', handleDeleteOrder);
 app.delete('/api/admin/reset-orders', async (req, res) => {
   try {
     if (isMongoConnected) {
+      const existingAll = await Order.find({}, { orderId: 1, utrNumber: 1, razorpayOrderId: 1 }).lean();
+      if (existingAll.length > 0) {
+        await DeletedOrder.insertMany(existingAll.map(o => ({
+          orderId: o.orderId,
+          utrNumber: o.utrNumber,
+          razorpayOrderId: o.razorpayOrderId,
+          deletedAt: new Date(),
+        }))).catch(() => {});
+      }
       await Order.deleteMany({});
       console.log('🧹 MongoDB orders collection cleared');
     }
+    orders.forEach(o => deletedOrderRefs.push({ orderId: o.orderId, utrNumber: o.utrNumber, razorpayOrderId: o.razorpayOrderId }));
     orders = [];
     return res.json({ success: true, message: 'All order history has been deleted' });
   } catch (e) {
@@ -1435,8 +1985,9 @@ app.delete('/api/admin/reset-orders', async (req, res) => {
   }
 });
 
-// GET /api/admin/orders — owner fetches all orders
+// GET /api/admin/orders — owner fetches all orders (auto-syncs any missed Razorpay payments first)
 app.get('/api/admin/orders', async (req, res) => {
+  await syncMissingRazorpayPayments().catch(() => {});
   if (isMongoConnected) {
     try {
       const mongoOrders = await Order.find().sort({ createdAt: -1 }).lean();
@@ -1618,4 +2169,17 @@ app.listen(PORT, () => {
   setInterval(() => {
     autoTriggerCouponCheck().catch(err => console.error('Scheduled reminder check error:', err));
   }, 6 * 60 * 60 * 1000);
+
+  // Autonomous Razorpay Payment Reconciliation (Recovers any missed mobile/tab-closed payments every 3 min)
+  setTimeout(() => {
+    syncMissingRazorpayPayments({ force: true, lookbackDays: 7 }).catch(err =>
+      console.error('Startup Razorpay sync error:', err)
+    );
+  }, 10 * 1000);
+
+  setInterval(() => {
+    syncMissingRazorpayPayments({ lookbackDays: 7 }).catch(err =>
+      console.error('Scheduled Razorpay sync error:', err)
+    );
+  }, 3 * 60 * 1000);
 });

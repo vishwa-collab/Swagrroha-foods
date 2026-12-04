@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useCart, PlacedOrder } from '../context/CartContext';
 import {
   ArrowLeft, ShieldCheck, Sparkles, AlertCircle, CreditCard,
@@ -7,6 +7,7 @@ import {
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string) || 'https://swagrroha-foods.onrender.com';
 const RAZORPAY_KEY_ID = (import.meta.env.VITE_RAZORPAY_KEY_ID as string) || 'rzp_live_Tb0kqqroUwypkp';
+const PENDING_RAZORPAY_KEY = 'swagrooha_pending_razorpay_order';
 
 export const PaymentPage: React.FC = () => {
   const { cart, selectedArea, subtotal, deliveryCharge, grandTotal, setActiveTab, customerDetails, deliveryDateInfo, addOrder, clearCart, showToast, appliedCoupon, couponDiscount } = useCart();
@@ -15,6 +16,7 @@ export const PaymentPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [orderId] = useState(() => 'PJR-' + Math.floor(100000 + Math.random() * 900000));
+  const checkingPendingRef = useRef(false);
 
   const buildOrder = (paymentMethod: string, utrNumber: string, actualPaidAmount?: number): PlacedOrder => ({
     orderId, customer: customerDetails, area: selectedArea, items: cart,
@@ -26,16 +28,76 @@ export const PaymentPage: React.FC = () => {
     paymentProof: '', createdAt: new Date().toISOString(),
   });
 
-  const finalizeOrder = async (newOrder: PlacedOrder) => {
-    const addRes = await addOrder(newOrder);
+  const finalizeOrder = useCallback(async (
+    newOrder: PlacedOrder,
+    options?: { alreadySavedOnServer?: boolean; rewardCouponCode?: string | null }
+  ) => {
+    const addRes = await addOrder(newOrder, options);
     if (!addRes.success) {
       const err = addRes.message || 'Unable to save order. Contact us on WhatsApp.';
       setOrderError(err); showToast(err); setIsSubmitting(false); return;
     }
+    localStorage.removeItem(PENDING_RAZORPAY_KEY);
     clearCart(); setIsSubmitting(false);
     showToast('🎉 Order placed & payment verified!');
     setActiveTab('confirmation');
-  };
+  }, [addOrder, clearCart, setActiveTab, showToast]);
+
+  const checkPendingPaymentStatus = useCallback(async (explicitRazorpayOrderId?: string): Promise<boolean> => {
+    if (checkingPendingRef.current) return false;
+    let rzpOrderId = explicitRazorpayOrderId;
+    if (!rzpOrderId) {
+      try {
+        const raw = localStorage.getItem(PENDING_RAZORPAY_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        // Ignore stale pending entries older than 30 minutes
+        if (!parsed?.razorpayOrderId || (Date.now() - (parsed.savedAt || 0) > 30 * 60 * 1000)) {
+          localStorage.removeItem(PENDING_RAZORPAY_KEY);
+          return false;
+        }
+        rzpOrderId = parsed.razorpayOrderId;
+      } catch {
+        return false;
+      }
+    }
+    if (!rzpOrderId) return false;
+
+    checkingPendingRef.current = true;
+    try {
+      const res = await fetch(`${API_BASE}/api/razorpay-order-status/${encodeURIComponent(rzpOrderId)}`);
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data?.paid && data?.order) {
+        await finalizeOrder(data.order, {
+          alreadySavedOnServer: true,
+          rewardCouponCode: data.rewardCouponCode || data.order.rewardCouponCode || null,
+        });
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      checkingPendingRef.current = false;
+    }
+  }, [finalizeOrder]);
+
+  // Recover automatically if mobile UPI switch caused a browser tab reload/resume after payment
+  useEffect(() => {
+    checkPendingPaymentStatus();
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        checkPendingPaymentStatus();
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [checkPendingPaymentStatus]);
 
   const handleRazorpayPayment = async () => {
     setIsSubmitting(true); setOrderError('');
@@ -52,12 +114,13 @@ export const PaymentPage: React.FC = () => {
       setOrderError('Could not load payment gateway. Check internet & retry.');
       setIsSubmitting(false); return;
     }
+    const draftOrder = buildOrder('Razorpay (UPI/Card/NetBanking)', '', grandTotal);
     let rzpOrder: { id: string; amount: number };
     let activeKeyId = RAZORPAY_KEY_ID;
     try {
       const res = await fetch(`${API_BASE}/api/create-razorpay-order`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: grandTotal, orderId }),
+        body: JSON.stringify({ amount: grandTotal, orderId, orderData: draftOrder }),
       });
       const data = await res.json();
       if (!data.success || !data.order?.id) throw new Error(data.message || 'Server could not create payment order.');
@@ -67,6 +130,15 @@ export const PaymentPage: React.FC = () => {
       setOrderError(e instanceof Error ? e.message : 'Could not start payment. Please retry.');
       setIsSubmitting(false); return;
     }
+
+    try {
+      localStorage.setItem(PENDING_RAZORPAY_KEY, JSON.stringify({
+        orderId,
+        razorpayOrderId: rzpOrder.id,
+        savedAt: Date.now(),
+      }));
+    } catch { /* ignore storage quota errors */ }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rzp = new (window as any).Razorpay({
       key: activeKeyId, amount: rzpOrder.amount, currency: 'INR',
@@ -76,23 +148,72 @@ export const PaymentPage: React.FC = () => {
       notes: { order_id: orderId, address: customerDetails.address },
       theme: { color: '#f97316' },
       handler: async (response: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => {
-        try {
-          const verifyRes = await fetch(`${API_BASE}/api/verify-razorpay-payment`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(response),
-          });
-          const result = await verifyRes.json();
-          if (!result.success) {
-            setOrderError('Payment done but verification failed. Please contact us with ID: ' + response.razorpay_payment_id);
-            setIsSubmitting(false); return;
+        let verifiedResult: {
+          success?: boolean;
+          orderSaved?: boolean;
+          order?: PlacedOrder;
+          rewardCouponCode?: string | null;
+        } | null = null;
+
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const verifyRes = await fetch(`${API_BASE}/api/verify-razorpay-payment`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...response,
+                orderId,
+                orderData: {
+                  ...draftOrder,
+                  utrNumber: response.razorpay_payment_id,
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                },
+              }),
+            });
+            const result = await verifyRes.json();
+            if (!verifyRes.ok || !result.success) {
+              setOrderError('Payment done but verification failed. Please contact us with ID: ' + response.razorpay_payment_id);
+              setIsSubmitting(false); return;
+            }
+            verifiedResult = result;
+            break;
+          } catch {
+            if (attempt < 3) await new Promise(r => setTimeout(r, 1200 * attempt));
           }
-          await finalizeOrder(buildOrder('Razorpay (UPI/Card/NetBanking)', response.razorpay_payment_id, grandTotal));
-        } catch {
-          setOrderError('Verification error. Please contact us with payment ID: ' + response.razorpay_payment_id);
-          setIsSubmitting(false);
         }
+
+        if (!verifiedResult) {
+          // Last-resort status check in case payment was captured server-side despite network hiccup
+          const recovered = await checkPendingPaymentStatus(response.razorpay_order_id);
+          if (!recovered) {
+            setOrderError('Verification error. Your payment is safe — please contact us with payment ID: ' + response.razorpay_payment_id);
+            setIsSubmitting(false);
+          }
+          return;
+        }
+
+        const confirmedOrder = verifiedResult.order || {
+          ...draftOrder,
+          utrNumber: response.razorpay_payment_id,
+          razorpayOrderId: response.razorpay_order_id,
+          razorpayPaymentId: response.razorpay_payment_id,
+        };
+
+        await finalizeOrder(confirmedOrder, {
+          alreadySavedOnServer: !!verifiedResult.orderSaved,
+          rewardCouponCode: verifiedResult.rewardCouponCode || null,
+        });
       },
-      modal: { ondismiss: () => { setIsSubmitting(false); showToast('Payment cancelled. Try again when ready.'); } },
+      modal: {
+        ondismiss: async () => {
+          // Check once with backend before treating as cancelled (in case UPI succeeded right before dismiss)
+          const paid = await checkPendingPaymentStatus(rzpOrder.id);
+          if (!paid) {
+            setIsSubmitting(false);
+            showToast('Payment cancelled. Try again when ready.');
+          }
+        },
+      },
     });
     rzp.on('payment.failed', (r: { error: { description: string } }) => {
       setOrderError('Payment failed: ' + (r.error?.description || 'Please retry.')); setIsSubmitting(false);

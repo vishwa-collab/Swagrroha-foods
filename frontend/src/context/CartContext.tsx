@@ -41,6 +41,8 @@ export interface PlacedOrder {
   utrNumber?: string;
   paymentProof?: string;
   paymentMethod?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   paidAt?: string;
   createdAt: string;
   receiptEmailSent?: boolean;
@@ -94,7 +96,7 @@ interface CartContextType {
   
   // All Orders Store (Shared between Customer & Owner)
   allOrders: PlacedOrder[];
-  addOrder: (order: PlacedOrder) => Promise<{ success: boolean; message?: string }>;
+  addOrder: (order: PlacedOrder, options?: { alreadySavedOnServer?: boolean; rewardCouponCode?: string | null }) => Promise<{ success: boolean; message?: string }>;
   deleteOrder: (orderId: string, adminToken?: string) => Promise<{ success: boolean; message: string }>;
   clearAllOrders: (adminToken?: string) => Promise<{ success: boolean; message: string }>;
 
@@ -475,8 +477,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return allOrders.some(o => o.utrNumber && o.utrNumber.trim().toLowerCase() === clean);
   };
 
-  const addOrder = async (order: PlacedOrder): Promise<{ success: boolean; message?: string }> => {
-    if (order.utrNumber && isUtrUsed(order.utrNumber)) {
+  const addOrder = async (
+    order: PlacedOrder,
+    options?: { alreadySavedOnServer?: boolean; rewardCouponCode?: string | null }
+  ): Promise<{ success: boolean; message?: string }> => {
+    if (!options?.alreadySavedOnServer && order.utrNumber && isUtrUsed(order.utrNumber)) {
       return { 
         success: false, 
         message: 'This UTR / Transaction ID has already been submitted for another order. Reusing UTR numbers is strictly prohibited.' 
@@ -489,63 +494,79 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       paymentStatus: order.paymentStatus || 'PENDING_VERIFICATION'
     };
 
-    try {
-      const res = await fetch(`${API_BASE}/api/orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fullOrder),
-      });
+    let savedBackendOrder: { orderId?: string; rewardCouponCode?: string | null } | null = null;
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        return {
-          success: false,
-          message: errData.error || 'Unable to place your order. Please try again.'
-        };
-      }
+    if (options?.alreadySavedOnServer) {
+      savedBackendOrder = {
+        orderId: fullOrder.orderId,
+        rewardCouponCode: options.rewardCouponCode ?? fullOrder.rewardCouponCode ?? null,
+      };
+    } else {
+      let lastErr: string | null = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const res = await fetch(`${API_BASE}/api/orders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(fullOrder),
+          });
 
-      // Backend confirmed order saved to DB successfully
-      const savedBackendOrder = await res.json().catch(() => null);
-      const rewardCouponCode = savedBackendOrder?.rewardCouponCode || null;
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            return {
+              success: false,
+              message: errData.error || 'Unable to place your order. Please try again.'
+            };
+          }
 
-      // Mark applied coupon as used locally so this device cannot reuse it
-      if (fullOrder.couponCode) {
-        const usedList: string[] = JSON.parse(localStorage.getItem('swagrooha_used_coupons') || '[]');
-        if (!usedList.includes(fullOrder.couponCode.toUpperCase())) {
-          usedList.push(fullOrder.couponCode.toUpperCase());
-          localStorage.setItem('swagrooha_used_coupons', JSON.stringify(usedList));
+          savedBackendOrder = await res.json().catch(() => null);
+          lastErr = null;
+          break;
+        } catch (e) {
+          console.error(`Backend order save attempt ${attempt} failed:`, e);
+          lastErr = 'Unable to place your order. Unable to connect to server. Please try again.';
+          if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
         }
       }
 
-      // If a new coupon was earned for the next order, store it
-      if (rewardCouponCode) {
-        localStorage.setItem('swagrooha_earned_coupon', rewardCouponCode);
-        setEarnedCouponCode(rewardCouponCode);
+      if (lastErr) {
+        return { success: false, message: lastErr };
       }
-
-      const finalSavedOrder = savedBackendOrder && savedBackendOrder.orderId ? {
-        ...fullOrder,
-        orderId: savedBackendOrder.orderId,
-        rewardCouponCode: rewardCouponCode || undefined
-      } : {
-        ...fullOrder,
-        rewardCouponCode: rewardCouponCode || undefined
-      };
-
-      setCurrentOrder(finalSavedOrder);
-      setAllOrders(prev => {
-        const filtered = prev.filter(o => o.orderId !== finalSavedOrder.orderId);
-        return [finalSavedOrder, ...filtered];
-      });
-
-      return { success: true };
-    } catch (e) {
-      console.error('Backend order save failed:', e);
-      return {
-        success: false,
-        message: 'Unable to place your order. Unable to connect to server. Please try again.'
-      };
     }
+
+    const rewardCouponCode = savedBackendOrder?.rewardCouponCode || options?.rewardCouponCode || null;
+
+    // Mark applied coupon as used locally so this device cannot reuse it
+    if (fullOrder.couponCode) {
+      const usedList: string[] = JSON.parse(localStorage.getItem('swagrooha_used_coupons') || '[]');
+      if (!usedList.includes(fullOrder.couponCode.toUpperCase())) {
+        usedList.push(fullOrder.couponCode.toUpperCase());
+        localStorage.setItem('swagrooha_used_coupons', JSON.stringify(usedList));
+      }
+    }
+
+    // If a new coupon was earned for the next order, store it
+    if (rewardCouponCode) {
+      localStorage.setItem('swagrooha_earned_coupon', rewardCouponCode);
+      setEarnedCouponCode(rewardCouponCode);
+    }
+
+    const finalSavedOrder = savedBackendOrder && savedBackendOrder.orderId ? {
+      ...fullOrder,
+      orderId: savedBackendOrder.orderId,
+      rewardCouponCode: rewardCouponCode || undefined
+    } : {
+      ...fullOrder,
+      rewardCouponCode: rewardCouponCode || undefined
+    };
+
+    setCurrentOrder(finalSavedOrder);
+    setAllOrders(prev => {
+      const filtered = prev.filter(o => o.orderId !== finalSavedOrder.orderId);
+      return [finalSavedOrder, ...filtered];
+    });
+
+    return { success: true };
   };
 
 

@@ -9,7 +9,11 @@ function formatOrderMessage(order) {
   const customer = order.customer || {};
   const area = order.area || {};
   const items = order.items || [];
-  const deliveryDate = order.deliveryDate ? `${order.deliveryDate.dayOfWeek}, ${order.deliveryDate.formattedDate}` : 'Upcoming Saturday';
+  const deliveryDate = order.deliveryDate
+    ? (typeof order.deliveryDate === 'string'
+        ? order.deliveryDate
+        : `${order.deliveryDate.dayOfWeekName || order.deliveryDate.dayOfWeek || 'Scheduled'}, ${order.deliveryDate.formattedDate || ''}`)
+    : 'Upcoming Delivery';
 
   let itemsListStr = items.map(item => {
     const pName = item.product ? item.product.name : (item.name || 'Item');
