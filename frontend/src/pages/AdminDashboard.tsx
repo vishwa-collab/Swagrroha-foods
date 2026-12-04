@@ -280,15 +280,14 @@ export const AdminDashboard: React.FC = () => {
     const result = await resendReceiptEmail(orderId);
     setResendingReceipt(prev => { const s = new Set(prev); s.delete(orderId); return s; });
     if (result.success) {
-      showToast(`📧 Receipt email resent successfully for Order ${orderId}!`);
-      // Update local orders state to reflect new email status
-      setOrders(prev => prev.map(o => o.orderId === orderId
+      showToast(`📧 Receipt email sent successfully for Order ${orderId}!`);
+      setOrders(prev => prev.map(o => (o.orderId === orderId && o.status === 'DELIVERED')
         ? { ...o, receiptEmailSent: true, receiptEmailStatus: 'SENT', receiptEmailError: null, receiptEmailSentAt: new Date().toISOString() }
         : o
       ));
     } else {
-      showToast(`❌ Retry failed: ${result.message}`);
-      setOrders(prev => prev.map(o => o.orderId === orderId
+      showToast(`❌ Email send failed: ${result.message}`);
+      setOrders(prev => prev.map(o => (o.orderId === orderId && o.status === 'DELIVERED')
         ? { ...o, receiptEmailSent: false, receiptEmailStatus: 'FAILED', receiptEmailError: result.message }
         : o
       ));
@@ -587,8 +586,8 @@ export const AdminDashboard: React.FC = () => {
         <button
           onClick={() => setActiveTabSection('new')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'new'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>📦 Start with Fresh Orders</span>
@@ -602,8 +601,8 @@ export const AdminDashboard: React.FC = () => {
         <button
           onClick={() => setActiveTabSection('active')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'active'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>🔄 Active Orders</span>
@@ -617,8 +616,8 @@ export const AdminDashboard: React.FC = () => {
         <button
           onClick={() => setActiveTabSection('history')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'history'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>📜 History / Completed ({historyOrders.length})</span>
@@ -627,8 +626,8 @@ export const AdminDashboard: React.FC = () => {
         <button
           onClick={() => setActiveTabSection('route-grouping')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'route-grouping'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>🗺️ Route Planning</span>
@@ -637,8 +636,8 @@ export const AdminDashboard: React.FC = () => {
         <button
           onClick={() => setActiveTabSection('analytics')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'analytics'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>📊 Analytics &amp; Reviews</span>
@@ -655,8 +654,8 @@ export const AdminDashboard: React.FC = () => {
               .catch(() => setCouponsLoading(false));
           }}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition-all ${activeTabSection === 'coupons'
-              ? 'bg-amber-500 text-white shadow-md shadow-amber-500/20'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+            ? 'bg-amber-500 text-white shadow-md shadow-amber-500/20'
+            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
         >
           <span>🎟️ Coupons</span>
@@ -778,6 +777,35 @@ export const AdminDashboard: React.FC = () => {
                       )}
                     </div>
 
+                    {/* Receipt Quick Actions (WhatsApp & Gmail to Customer) */}
+                    {(order.customer.phone || order.customer.email) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {order.customer.phone && order.customer.phone !== 'Check Razorpay Dashboard' && (
+                          <a
+                            href={getWhatsAppPlacedReceiptLink(order)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-white text-[11px] font-bold px-3 py-1.5 rounded-full transition-all shadow-sm"
+                            title={`Send WhatsApp receipt to ${order.customer.phone}`}
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            📱 WhatsApp Receipt
+                          </a>
+                        )}
+                        {order.customer.email && (
+                          <button
+                            type="button"
+                            onClick={() => handleResendReceipt(order.orderId)}
+                            disabled={resendingReceipt.has(order.orderId)}
+                            className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-bold px-3 py-1.5 rounded-full transition-all shadow-sm"
+                          >
+                            <Mail className="w-3 h-3" />
+                            {resendingReceipt.has(order.orderId) ? 'Sending…' : '📧 Send Gmail Receipt'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {/* Action Buttons: Accept & Small Wrong Order */}
                     <div className="flex items-center gap-2 pt-1">
                       <button
@@ -881,6 +909,34 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
+                    {/* Customer Receipt Quick Actions (WhatsApp & Gmail) */}
+                    {(order.customer.phone || order.customer.email) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {order.customer.phone && order.customer.phone !== 'Check Razorpay Dashboard' && (
+                          <a
+                            href={getWhatsAppPlacedReceiptLink(order)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-white text-[11px] font-bold px-3 py-1.5 rounded-full transition-all shadow-sm"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            📱 WhatsApp Receipt
+                          </a>
+                        )}
+                        {order.customer.email && (
+                          <button
+                            type="button"
+                            onClick={() => handleResendReceipt(order.orderId)}
+                            disabled={resendingReceipt.has(order.orderId)}
+                            className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-bold px-3 py-1.5 rounded-full transition-all shadow-sm"
+                          >
+                            <Mail className="w-3 h-3" />
+                            {resendingReceipt.has(order.orderId) ? 'Sending…' : '📧 Send Gmail Receipt'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {/* SIMPLE CENTERED ORDER PIPELINE */}
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
                       <OrderPipeline
@@ -910,8 +966,8 @@ export const AdminDashboard: React.FC = () => {
                             onClick={() => handleStatusChange(order.orderId, status)}
                             disabled={isUpdating}
                             className={`p-3 rounded-2xl font-black flex items-center justify-center gap-1.5 transition-all border ${order.status === status
-                                ? `${activeClass} shadow-md scale-105`
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 disabled:opacity-50'
+                              ? `${activeClass} shadow-md scale-105`
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 disabled:opacity-50'
                               }`}
                           >
                             {isUpdating && order.status === status
@@ -1570,8 +1626,8 @@ export const AdminDashboard: React.FC = () => {
               <div className="space-y-2">
                 {coupons.map((c: any, i: number) => (
                   <div key={c.code || i} className={`flex items-center justify-between p-3 rounded-2xl border text-xs ${c.isUsed ? 'bg-slate-50 border-slate-100 opacity-60' :
-                      !c.isActive ? 'bg-red-50 border-red-100' :
-                        'bg-emerald-50 border-emerald-100'
+                    !c.isActive ? 'bg-red-50 border-red-100' :
+                      'bg-emerald-50 border-emerald-100'
                     }`}>
                     <div className="flex items-center gap-3">
                       <div>
@@ -1592,8 +1648,8 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center gap-2">
                       {/* Status badge */}
                       <span className={`font-black px-2.5 py-1 rounded-full ${c.isUsed ? 'bg-slate-200 text-slate-600' :
-                          !c.isActive ? 'bg-red-100 text-red-700' :
-                            'bg-emerald-100 text-emerald-700'
+                        !c.isActive ? 'bg-red-100 text-red-700' :
+                          'bg-emerald-100 text-emerald-700'
                         }`}>
                         {c.isUsed ? '✓ Used' : c.isActive ? '● Active' : '○ Disabled'}
                       </span>
@@ -1607,8 +1663,8 @@ export const AdminDashboard: React.FC = () => {
                             showToast(`Coupon ${c.code} ${c.isActive ? 'disabled' : 'enabled'}.`);
                           }}
                           className={`px-2.5 py-1 rounded-xl font-bold transition-all ${c.isActive
-                              ? 'bg-orange-100 text-orange-700 hover:bg-orange-200'
-                              : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                            ? 'bg-orange-100 text-orange-700 hover:bg-orange-200'
+                            : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
                             }`}
                         >
                           {c.isActive ? 'Disable' : 'Enable'}

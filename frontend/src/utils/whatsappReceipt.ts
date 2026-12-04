@@ -97,12 +97,17 @@ ${itemsList}
 ${order.rewardCouponCode ? `\n🎟️ *Your Next Order Gift:* Code *${order.rewardCouponCode}* for *5% OFF* (Min bill ₹200 • Valid for 1 month • 1-time use)` : ''}
 
 Track your order anytime:
-https://swagrroha-foods.vercel.app/track?orderId=${order.orderId}
+https://pjrswagrooha.in/track?orderId=${order.orderId}
 
 For queries, call/WhatsApp us: +91 8125154114
 
 _Thank you for ordering with PJR Swagruha Foods! 🙏_`;
 
+  const rawPhone = (order.customer?.phone || (order as any).phone || '').replace(/\D/g, '');
+  if (rawPhone.length >= 10) {
+    const phone = rawPhone.startsWith('91') ? rawPhone : `91${rawPhone}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  }
   return `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 }
 

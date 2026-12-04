@@ -1180,10 +1180,10 @@ async function finalizePaidOrder({
       ]);
 
       const emailVal = emailResult.value || { success: false, message: emailResult.reason?.message };
-      finalOrder.receiptEmailSent = !!emailVal?.success;
-      finalOrder.receiptEmailStatus = emailVal?.success ? 'SENT' : 'FAILED';
-      finalOrder.receiptEmailSentAt = emailVal?.success ? new Date().toISOString() : null;
-      finalOrder.receiptEmailError = emailVal?.success ? null : (emailVal?.error || emailVal?.message || null);
+      finalOrder.placedEmailSent = !!emailVal?.success;
+      finalOrder.placedEmailStatus = emailVal?.success ? 'SENT' : 'FAILED';
+      finalOrder.placedEmailSentAt = emailVal?.success ? new Date().toISOString() : null;
+      finalOrder.placedEmailError = emailVal?.success ? null : (emailVal?.error || emailVal?.message || null);
 
       notificationResults = {
         ownerWhatsapp: ownerWhatsappResult.value || ownerWhatsappResult.reason?.message,
@@ -1659,7 +1659,8 @@ app.put('/api/orders/:orderId/status', async (req, res) => {
 
   if (!orderObj) return res.status(404).json({ error: 'Order not found' });
 
-  const alreadySent = orderObj.receiptEmailSent || false;
+  const wasAlreadyDelivered = orderObj.status === 'DELIVERED';
+  const alreadySent = wasAlreadyDelivered && (orderObj.receiptEmailSent || false);
   if (status) orderObj.status = status;
   if (paymentStatus) orderObj.paymentStatus = paymentStatus;
 
@@ -1717,7 +1718,7 @@ app.put('/api/orders/:orderId/status', async (req, res) => {
   res.json({ success: true, order: orderObj });
 });
 
-// POST /api/orders/:orderId/resend-receipt — admin manually retries delivery receipt email
+// POST /api/orders/:orderId/resend-receipt — admin manually sends/retries customer Gmail receipt for any order
 app.post('/api/orders/:orderId/resend-receipt', async (req, res) => {
   const { orderId } = req.params;
   let orderObj = null;
@@ -1737,32 +1738,32 @@ app.post('/api/orders/:orderId/resend-receipt', async (req, res) => {
 
   if (!orderObj) return res.status(404).json({ error: 'Order not found' });
 
-  if (orderObj.status !== 'DELIVERED') {
-    return res.status(400).json({ error: `Receipt email can only be sent for DELIVERED orders. Current status: ${orderObj.status}` });
-  }
-
-  const emailResult = await sendDeliveredReceiptEmail(orderObj);
+  const isDelivered = orderObj.status === 'DELIVERED';
+  const emailResult = isDelivered
+    ? await sendDeliveredReceiptEmail(orderObj)
+    : await sendCustomerEmailReceipt(orderObj);
   const newEmailStatus = emailResult.success ? 'SENT' : 'FAILED';
   const errorMsg = emailResult.success ? null : (emailResult.error || emailResult.message || 'Email delivery failed');
 
-  orderObj.receiptEmailSent = emailResult.success;
-  orderObj.receiptEmailStatus = newEmailStatus;
-  orderObj.receiptEmailError = errorMsg;
-  if (emailResult.success) orderObj.receiptEmailSentAt = new Date().toISOString();
+  const updateFields = isDelivered
+    ? {
+        receiptEmailSent: emailResult.success,
+        receiptEmailStatus: newEmailStatus,
+        receiptEmailError: errorMsg,
+        ...(emailResult.success ? { receiptEmailSentAt: new Date().toISOString() } : {}),
+      }
+    : {
+        placedEmailSent: emailResult.success,
+        placedEmailStatus: newEmailStatus,
+        placedEmailError: errorMsg,
+        ...(emailResult.success ? { placedEmailSentAt: new Date().toISOString() } : {}),
+      };
+
+  Object.assign(orderObj, updateFields);
 
   if (isMongoConnected) {
     try {
-      await Order.findOneAndUpdate(
-        { orderId },
-        {
-          $set: {
-            receiptEmailSent: orderObj.receiptEmailSent,
-            receiptEmailSentAt: orderObj.receiptEmailSentAt,
-            receiptEmailStatus: orderObj.receiptEmailStatus,
-            receiptEmailError: orderObj.receiptEmailError,
-          },
-        }
-      );
+      await Order.findOneAndUpdate({ orderId }, { $set: updateFields });
     } catch (e) {
       console.error('Error persisting resend result in MongoDB:', e);
     }
@@ -1775,8 +1776,8 @@ app.post('/api/orders/:orderId/resend-receipt', async (req, res) => {
   if (emailResult.success) {
     return res.json({
       success: true,
-      message: `Receipt email successfully resent to ${orderObj.customer?.email || 'customer'}`,
-      receiptEmailSentAt: orderObj.receiptEmailSentAt,
+      message: `${isDelivered ? 'Delivery' : 'Order'} receipt email sent successfully to ${orderObj.customer?.email || 'customer'}`,
+      receiptEmailSentAt: orderObj.receiptEmailSentAt || orderObj.placedEmailSentAt,
     });
   } else {
     return res.status(500).json({
@@ -1784,6 +1785,20 @@ app.post('/api/orders/:orderId/resend-receipt', async (req, res) => {
       error: `Failed to resend receipt email: ${errorMsg}`,
     });
   }
+});
+
+// POST /api/orders/:orderId/resend-whatsapp — admin sends automatic customer WhatsApp receipt via Fonnte
+app.post('/api/orders/:orderId/resend-whatsapp', async (req, res) => {
+  const { orderId } = req.params;
+  let orderObj = isMongoConnected ? await Order.findOne({ orderId }).lean().catch(() => null) : null;
+  if (!orderObj) orderObj = orders.find(o => o.orderId === orderId);
+  if (!orderObj) return res.status(404).json({ success: false, error: 'Order not found' });
+
+  const waResult = orderObj.status === 'DELIVERED'
+    ? await sendCustomerDeliveredWhatsAppReceipt(orderObj)
+    : await sendCustomerWhatsAppReceipt(orderObj);
+
+  return res.json({ success: !!waResult?.success, ...waResult });
 });
 
 // ── POST /api/orders/:orderId/review — Customer submits star rating + comment
