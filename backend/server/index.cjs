@@ -414,7 +414,7 @@ How to Redeem in 30 Seconds:
 1. Visit our website: https://pjrswagrooha.in
 2. Add your favorite items to the cart (Min bill ₹${minBill})
 3. Enter your coupon code ${couponCode} in the cart
-4. Select your delivery area for fresh doorstep delivery in 1–2 days!
+4. Select your delivery area for fresh doorstep delivery in 2–3 days!
 
 👉 Order Now: https://pjrswagrooha.in
 
@@ -446,7 +446,7 @@ PJR Swagruha Foods Team
       • <strong>Traditional Snacks:</strong> Crunchy Sakinalu, Murukulu, Hot Mixture, Chegodilu<br>
       • <strong>Homemade Pickles:</strong> Authentic Chicken Pickle &amp; Mutton Pickle<br>
       • <strong>Pure Ghee Sweets:</strong> Potharekulu, Sunnundallu, Laddu, Gujiya<br>
-      • <strong>Scheduled 1–2 Days Delivery:</strong> Hayathnagar ➔ LB Nagar ➔ Chaitanyapuri ➔ Dilsukhnagar ➔ Ibrahimpatnam
+      • <strong>Scheduled 2–3 Days Delivery:</strong> Hayathnagar ➔ LB Nagar ➔ Chaitanyapuri ➔ Dilsukhnagar ➔ Ibrahimpatnam
     </div>
     <div style="text-align:center;margin-bottom:20px;">
       <a href="https://pjrswagrooha.in" style="display:inline-block;background:#ea580c;color:#fff;text-decoration:none;font-size:15px;font-weight:800;padding:14px 32px;border-radius:50px;">Order Now &amp; Apply Coupon</a>
@@ -506,7 +506,7 @@ How to Redeem in 30 Seconds:
 1. Visit our website: https://pjrswagrooha.in
 2. Add your favorite items to your cart (Min bill ₹${minBill})
 3. Apply coupon code ${couponCode} in the cart
-4. Fresh scheduled doorstep delivery in 1–2 days!
+4. Fresh scheduled doorstep delivery in 2–3 days!
 
 👉 Order Now Before It Expires: https://pjrswagrooha.in
 
@@ -538,7 +538,7 @@ PJR Swagruha Foods Team
       • <strong>Traditional Snacks:</strong> Crunchy Sakinalu, Murukulu, Hot Mixture, Chegodilu<br>
       • <strong>Homemade Pickles:</strong> Authentic Chicken Pickle &amp; Mutton Pickle<br>
       • <strong>Pure Ghee Sweets:</strong> Potharekulu, Sunnundallu, Laddu, Gujiya<br>
-      • <strong>Scheduled 1–2 Days Delivery:</strong> Hayathnagar ➔ LB Nagar ➔ Chaitanyapuri ➔ Dilsukhnagar ➔ Ibrahimpatnam
+      • <strong>Scheduled 2–3 Days Delivery:</strong> Hayathnagar ➔ LB Nagar ➔ Chaitanyapuri ➔ Dilsukhnagar ➔ Ibrahimpatnam
     </div>
     <div style="text-align:center;margin-bottom:20px;">
       <a href="https://pjrswagrooha.in" style="display:inline-block;background:#dc2626;color:#fff;text-decoration:none;font-size:15px;font-weight:800;padding:14px 34px;border-radius:50px;box-shadow:0 4px 14px rgba(220,38,38,.4);">Use Coupon Before It Expires ➔</a>
@@ -1233,7 +1233,7 @@ function buildFallbackOrderFromRazorpay(payment, rzpOrder) {
       name: notes.area_name || 'Synced from Razorpay',
       tier: 'Far',
       charge: 0,
-      estimatedDeliveryText: 'Scheduled Delivery • 1–2 Days',
+      estimatedDeliveryText: 'Scheduled Delivery • 2–3 Days',
     },
     items: [
       {
@@ -1254,7 +1254,7 @@ function buildFallbackOrderFromRazorpay(payment, rzpOrder) {
     totalAmount: amountRs,
     deliveryDate: {
       dayOfWeekName: 'Scheduled',
-      formattedDate: 'Next Available Delivery (1–2 Days)',
+      formattedDate: 'Next Available Delivery (2–3 Days)',
     },
     status: 'PLACED',
     paymentStatus: 'VERIFIED_PAID',
