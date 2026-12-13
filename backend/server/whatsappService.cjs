@@ -1,6 +1,19 @@
 const axios = require('axios');
 
 /**
+ * Formats an Indian mobile number to 12-digit WhatsApp target format (91 + 10 digits).
+ * Correctly handles 10-digit numbers starting with "91" (e.g. 9182780270 -> 919182780270).
+ */
+function formatIndianWhatsAppNumber(phoneInput) {
+  const digits = String(phoneInput || '').replace(/\D/g, '');
+  if (!digits || digits.length < 10) return '';
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  return `91${digits.slice(-10)}`;
+}
+
+/**
  * Formats a clean, professional WhatsApp order notification message for the OWNER.
  * @param {Object} order - Placed order object
  * @returns {string} Formatted text message
@@ -111,12 +124,9 @@ _Thank you for ordering from PJR Swagruha Foods! 🙏_`;
 async function sendWhatsAppNotification(order) {
   const message = formatOrderMessage(order);
 
-  const targetPhone = (
-    process.env.OWNER_WHATSAPP_NUMBER ||
-    '918125154114'
-  ).replace(/\D/g, '');
-
-  const cleanPhone = targetPhone.startsWith('91') ? targetPhone : `91${targetPhone}`;
+  const cleanPhone = formatIndianWhatsAppNumber(
+    process.env.OWNER_WHATSAPP_NUMBER || '918125154114'
+  );
 
   console.log('\n========================================');
   console.log('📲 TRIGGERING WHATSAPP ORDER NOTIFICATION');
@@ -130,6 +140,10 @@ async function sendWhatsAppNotification(order) {
         { target: cleanPhone, message, countryCode: '91' },
         { headers: { 'Authorization': process.env.FONNTE_TOKEN }, timeout: 8000 }
       );
+      if (response.data && response.data.status === false) {
+        console.warn('⚠️ Fonnte rejected owner WhatsApp:', response.data);
+        return { success: false, provider: 'fonnte', data: response.data };
+      }
       console.log('✅ WhatsApp sent via Fonnte to owner:', cleanPhone, response.data);
       return { success: true, provider: 'fonnte', data: response.data };
     }
@@ -150,14 +164,13 @@ async function sendWhatsAppNotification(order) {
  */
 async function sendCustomerWhatsAppReceipt(order) {
   const customer = order.customer || {};
-  const rawPhone = (customer.phone || '').replace(/\D/g, '');
+  const customerPhone = formatIndianWhatsAppNumber(customer.phone || order.phone);
 
-  if (!rawPhone || rawPhone.length < 10) {
+  if (!customerPhone) {
     console.log('ℹ️ Customer phone not provided or invalid. Skipping customer WhatsApp receipt.');
     return { success: false, message: 'No valid customer phone number' };
   }
 
-  const customerPhone = rawPhone.startsWith('91') ? rawPhone : `91${rawPhone}`;
   const message = formatCustomerReceiptMessage(order);
 
   console.log('\n========================================');
@@ -173,6 +186,10 @@ async function sendCustomerWhatsAppReceipt(order) {
         { target: customerPhone, message, countryCode: '91' },
         { headers: { 'Authorization': process.env.FONNTE_TOKEN }, timeout: 8000 }
       );
+      if (response.data && response.data.status === false) {
+        console.warn('⚠️ Fonnte rejected customer WhatsApp:', customerPhone, response.data);
+        return { success: false, provider: 'fonnte', data: response.data };
+      }
       console.log('✅ Customer WhatsApp receipt sent via Fonnte:', customerPhone, response.data);
       return { success: true, provider: 'fonnte', data: response.data };
     }
@@ -235,13 +252,12 @@ _Thank you for choosing PJR Swagruha Foods! Enjoy your authentic homemade treats
  */
 async function sendCustomerDeliveredWhatsAppReceipt(order) {
   const customer = order.customer || {};
-  const rawPhone = (customer.phone || '').replace(/\D/g, '');
+  const customerPhone = formatIndianWhatsAppNumber(customer.phone || order.phone);
 
-  if (!rawPhone || rawPhone.length < 10) {
+  if (!customerPhone) {
     return { success: false, message: 'No valid customer phone number' };
   }
 
-  const customerPhone = rawPhone.startsWith('91') ? rawPhone : `91${rawPhone}`;
   const message = formatDeliveredReceiptMessage(order);
 
   console.log('\n========================================');
@@ -257,6 +273,10 @@ async function sendCustomerDeliveredWhatsAppReceipt(order) {
         { target: customerPhone, message, countryCode: '91' },
         { headers: { 'Authorization': process.env.FONNTE_TOKEN }, timeout: 8000 }
       );
+      if (response.data && response.data.status === false) {
+        console.warn('⚠️ Fonnte rejected customer delivery WhatsApp:', customerPhone, response.data);
+        return { success: false, provider: 'fonnte', data: response.data };
+      }
       console.log('✅ Customer delivery receipt sent via Fonnte:', customerPhone, response.data);
       return { success: true, provider: 'fonnte', data: response.data };
     }

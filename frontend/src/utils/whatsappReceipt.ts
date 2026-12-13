@@ -1,6 +1,19 @@
 import { PlacedOrder } from '../context/CartContext';
 
 /**
+ * Formats an Indian mobile number to 12-digit WhatsApp format (91 + 10 digits).
+ * Handles 10-digit numbers that start with "91" (e.g. 9182780270 -> 919182780270).
+ */
+function formatIndianWhatsAppNumber(phoneInput?: string): string {
+  const digits = String(phoneInput || '').replace(/\D/g, '');
+  if (!digits || digits.length < 10) return '';
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  return `91${digits.slice(-10)}`;
+}
+
+/**
  * Generates an official WhatsApp delivery receipt text message for the customer.
  */
 export function getWhatsAppDeliveredReceiptText(order: PlacedOrder): string {
@@ -48,10 +61,11 @@ _Thank you for choosing PJR Swagruha Foods! Enjoy your authentic Telugu homemade
  * Generates the full wa.me link to send the delivery receipt to the customer's phone number.
  */
 export function getWhatsAppDeliveredReceiptLink(order: PlacedOrder): string {
-  const rawPhone = (order.customer?.phone || (order as any).phone || '').replace(/\D/g, '');
-  const phone = rawPhone.startsWith('91') ? rawPhone : `91${rawPhone}`;
+  const phone = formatIndianWhatsAppNumber(order.customer?.phone || (order as any).phone);
   const text = getWhatsAppDeliveredReceiptText(order);
-  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  return phone
+    ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+    : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 }
 
 /**
@@ -103,9 +117,8 @@ For queries, call/WhatsApp us: +91 8125154114
 
 _Thank you for ordering with PJR Swagruha Foods! 🙏_`;
 
-  const rawPhone = (order.customer?.phone || (order as any).phone || '').replace(/\D/g, '');
-  if (rawPhone.length >= 10) {
-    const phone = rawPhone.startsWith('91') ? rawPhone : `91${rawPhone}`;
+  const phone = formatIndianWhatsAppNumber(order.customer?.phone || (order as any).phone);
+  if (phone) {
     return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   }
   return `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
