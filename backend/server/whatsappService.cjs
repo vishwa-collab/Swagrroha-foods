@@ -56,10 +56,12 @@ function formatOrderMessage(order) {
 ${itemsListStr}
 
 💵 *Subtotal:* ₹${order.subtotal || 0}
-🚚 *Delivery Charge:* ₹${order.deliveryCharge || 0}
+🚚 *Delivery Charge:* ₹${order.deliveryCharge || 0}${order.couponDiscount && order.couponDiscount > 0 ? `\n🎟️ *Coupon Discount:* −₹${order.couponDiscount}` : ''}
 💰 *Total Amount:* ₹${order.totalAmount || order.grandTotal || 0}
 💳 *Payment Status:* Paid ✅ (${paymentRef})
 📦 *Order Status:* PLACED
+
+🔗 *Track Order:* https://pjrswagrooha.in/track?orderId=${order.orderId}
 
 _Thank you for ordering with PJR Swagruha Foods!_`;
 }
@@ -105,12 +107,15 @@ ${itemsListStr}
 
 ━━━━━━━━━━━━━━━━━━━━━━━
 💵 Subtotal: \u20b9${order.subtotal || 0}
-🚚 Delivery Charge: \u20b9${order.deliveryCharge || 0}
+🚚 Delivery Charge: \u20b9${order.deliveryCharge || 0}${order.couponDiscount && order.couponDiscount > 0 ? `\n🎟️ Coupon Discount: −\u20b9${order.couponDiscount}` : ''}
 💰 *Total Paid: \u20b9${order.totalAmount || 0}*
 💳 ${paymentLine}
 
 📍 Delivery To: ${customer.address || 'N/A'}, ${area.name || 'Hyderabad'}
-📅 Scheduled Delivery: ${deliveryDate}
+📅 Scheduled Delivery: ${deliveryDate}${order.rewardCouponCode ? `\n\n🎁 *Your Next Order Gift:* Code *${order.rewardCouponCode}* for *5% OFF* (Min bill ₹200 • Valid for 1 month • 1-time use)` : ''}
+
+📍 *Track Your Order Live:*
+https://pjrswagrooha.in/track?orderId=${order.orderId}
 
 For queries, call/WhatsApp: +91 8125154114
 

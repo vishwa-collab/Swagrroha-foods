@@ -109,11 +109,22 @@ function generateReceiptHtml(order, isDelivered) {
     <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px;margin-bottom:22px;font-size:14px;">
       <div style="display:flex;justify-content:space-between;margin-bottom:8px;"><span style="color:#64748b;">Item Subtotal:</span><span style="font-weight:600;">&#8377;${(order.subtotal||0).toFixed(2)}</span></div>
       <div style="display:flex;justify-content:space-between;padding-bottom:10px;border-bottom:1px dashed #cbd5e1;margin-bottom:10px;"><span style="color:#64748b;">Delivery Charge:</span><span style="font-weight:600;">&#8377;${(order.deliveryCharge||0).toFixed(2)}</span></div>
+      ${order.couponDiscount && order.couponDiscount > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:8px;color:#059669;"><span style="font-weight:600;">Coupon Discount${order.couponCode ? ` (${order.couponCode})` : ''}:</span><span style="font-weight:700;">-&#8377;${Number(order.couponDiscount).toFixed(2)}</span></div>` : ''}
       <div style="display:flex;justify-content:space-between;font-size:18px;font-weight:900;color:#059669;"><span>Grand Total Paid:</span><span>&#8377;${(order.totalAmount||0).toFixed(2)}</span></div>
     </div>
 
-    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px;text-align:center;color:#166534;font-size:13px;font-weight:800;">
+    ${order.rewardCouponCode ? `<div style="background:#fffbeb;border:2px dashed #f59e0b;border-radius:12px;padding:14px;text-align:center;margin-bottom:18px;">
+      <div style="font-size:12px;font-weight:800;color:#92400e;text-transform:uppercase;">&#127873; Your Next Order Gift (5% OFF • Valid 1 Month)</div>
+      <div style="font-size:20px;font-weight:900;color:#b45309;font-family:monospace;letter-spacing:2px;margin:4px 0;">${order.rewardCouponCode}</div>
+      <div style="font-size:11px;color:#78350f;">Apply on orders of &#8377;200+ • Single-use</div>
+    </div>` : ''}
+
+    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px;text-align:center;color:#166534;font-size:13px;font-weight:800;margin-bottom:18px;">
       &#128274; Payment Status: ${paymentStatus} (VERIFIED &amp; CONFIRMED)
+    </div>
+
+    <div style="text-align:center;">
+      <a href="https://pjrswagrooha.in/track?orderId=${order.orderId}" style="display:inline-block;background:#ea580c;color:#fff;text-decoration:none;font-size:14px;font-weight:800;padding:12px 28px;border-radius:50px;">&#128205; Track Your Order Live</a>
     </div>
   </div>
 
