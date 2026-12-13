@@ -50,7 +50,7 @@ ${itemsList}
 
 ⭐ *How was your experience?*
 Please rate your food & leave feedback on our tracking page:
-https://swagrroha-foods.vercel.app/track?orderId=${order.orderId}
+https://pjrswagrooha.in/track?orderId=${order.orderId}
 
 For queries, call/WhatsApp us: +91 8125154114
  
@@ -169,7 +169,7 @@ ${itemsList}
 💳 Payment Method: ${order.paymentMethod || 'Online UPI'} (Ref: ${utr})
 
 Track Order:
-https://swagrroha-foods.vercel.app/track?orderId=${order.orderId}`;
+https://pjrswagrooha.in/track?orderId=${order.orderId}`;
 
   return `https://wa.me/918125154114?text=${encodeURIComponent(text)}`;
 }

@@ -78,11 +78,12 @@ const orderLimiter = rateLimit({
 
 app.use(generalLimiter);
 
-// ── Autonomous Passive Trigger: Automatically checks & sends 10-day reminders on schedule (No human action needed)
+// ── Autonomous Passive Trigger: Automatically checks & sends coupon reminders + syncs missed Razorpay payments
 app.use((req, res, next) => {
   if (req.method === 'GET') {
     setImmediate(() => {
       autoTriggerCouponCheck().catch(() => {});
+      syncMissingRazorpayPayments().catch(() => {});
     });
   }
   next();
@@ -698,6 +699,16 @@ try {
 } catch (e) { }
 
 if (mongoUri) {
+  mongoose.connection.on('connected', () => { isMongoConnected = true; });
+  mongoose.connection.on('reconnected', () => {
+    isMongoConnected = true;
+    console.log('🔄 MongoDB Database reconnected');
+  });
+  mongoose.connection.on('disconnected', () => {
+    isMongoConnected = false;
+    console.warn('⚠️ MongoDB Database disconnected');
+  });
+
   mongoose.connect(mongoUri)
     .then(() => {
       isMongoConnected = true;
@@ -738,7 +749,7 @@ app.get('/', (req, res) => {
 // ── Track & Client Route Redirects
 // When users click tracking links sent via WhatsApp or emails, redirect them to the live frontend
 app.get('/track', (req, res) => {
-  const frontendUrl = process.env.FRONTEND_URL || 'https://swagrroha-foods.vercel.app';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://pjrswagrooha.in';
   const queryStr = req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '';
   const targetUrl = `${frontendUrl}/track${queryStr}`;
   res.setHeader('Location', targetUrl);
@@ -758,7 +769,7 @@ app.get('/track', (req, res) => {
 });
 
 app.get('/admin', (req, res) => {
-  const frontendUrl = process.env.FRONTEND_URL || 'https://swagrroha-foods.vercel.app';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://pjrswagrooha.in';
   const queryStr = req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '';
   const delimiter = queryStr ? '&' : '?';
   const targetUrl = `${frontendUrl}${queryStr}${delimiter}admin=true`;
@@ -1180,14 +1191,17 @@ async function finalizePaidOrder({
       ]);
 
       const emailVal = emailResult.value || { success: false, message: emailResult.reason?.message };
+      const customerWaVal = customerWhatsappResult.value || { success: false, message: customerWhatsappResult.reason?.message };
       finalOrder.placedEmailSent = !!emailVal?.success;
       finalOrder.placedEmailStatus = emailVal?.success ? 'SENT' : 'FAILED';
       finalOrder.placedEmailSentAt = emailVal?.success ? new Date().toISOString() : null;
       finalOrder.placedEmailError = emailVal?.success ? null : (emailVal?.error || emailVal?.message || null);
+      finalOrder.customerWhatsappSent = !!customerWaVal?.success;
+      finalOrder.customerWhatsappStatus = customerWaVal?.success ? 'SENT' : 'FAILED';
 
       notificationResults = {
         ownerWhatsapp: ownerWhatsappResult.value || ownerWhatsappResult.reason?.message,
-        customerWhatsapp: customerWhatsappResult.value || customerWhatsappResult.reason?.message,
+        customerWhatsapp: customerWaVal,
         email: emailVal,
       };
     }
@@ -1283,11 +1297,64 @@ async function syncMissingRazorpayPayments({ force = false, lookbackDays = 7 } =
 
   try {
     const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
+    let synced = 0;
+
+    // 1. Check any unfinalized PendingOrders from the last 48h directly
+    const twoDaysAgo = new Date(nowMs - 48 * 60 * 60 * 1000);
+    let recentPending = [];
+    if (isMongoConnected) {
+      recentPending = await PendingOrder.find({
+        finalized: { $ne: true },
+        razorpayOrderId: { $exists: true, $ne: null },
+        createdAt: { $gte: twoDaysAgo },
+      }).limit(25).lean().catch(() => []);
+    } else {
+      recentPending = pendingOrders.filter(p => !p.finalized && p.razorpayOrderId && new Date(p.createdAt) >= twoDaysAgo);
+    }
+
+    for (const pending of recentPending) {
+      const existing = await findExistingOrder({
+        orderId: pending.orderId,
+        razorpayOrderId: pending.razorpayOrderId,
+      });
+      if (existing) {
+        if (isMongoConnected && pending._id) {
+          await PendingOrder.updateOne({ _id: pending._id }, { $set: { finalized: true } }).catch(() => {});
+        }
+        continue;
+      }
+      try {
+        const payResp = await razorpay.orders.fetchPayments(pending.razorpayOrderId);
+        const cap = Array.isArray(payResp?.items) ? payResp.items.find(it => it.status === 'captured') : null;
+        if (cap) {
+          const wasDeleted = await isOrderDeletedByAdmin({
+            orderId: pending.orderId,
+            razorpayPaymentId: cap.id,
+            razorpayOrderId: pending.razorpayOrderId,
+          });
+          if (!wasDeleted) {
+            const res = await finalizePaidOrder({
+              orderData: pending.orderData,
+              orderId: pending.orderId,
+              razorpayOrderId: pending.razorpayOrderId,
+              razorpayPaymentId: cap.id,
+              paymentMethod: `Razorpay (${cap.method ? cap.method.toUpperCase() : 'UPI/Card/NetBanking'})`,
+              createdAt: cap.created_at ? new Date(cap.created_at * 1000).toISOString() : undefined,
+            });
+            if (res && !res.alreadyExists) {
+              synced++;
+              console.log(`🔄 Recovered unfinalized PendingOrder ${pending.orderId} (${cap.id})`);
+            }
+          }
+        }
+      } catch (e) { }
+    }
+
+    // 2. Also scan recent captured Razorpay payments in case no PendingOrder existed
     const sinceUnix = Math.floor((nowMs - lookbackDays * 24 * 60 * 60 * 1000) / 1000);
-    const listResp = await razorpay.payments.all({ count: 30, from: sinceUnix });
+    const listResp = await razorpay.payments.all({ count: 50, from: sinceUnix });
     const payments = Array.isArray(listResp?.items) ? listResp.items : [];
 
-    let synced = 0;
     for (const p of payments) {
       if (!p || p.status !== 'captured') continue;
 
