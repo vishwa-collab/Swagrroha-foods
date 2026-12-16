@@ -50,7 +50,7 @@ ${itemsList}
 
 ⭐ *How was your experience?*
 Please rate your food & leave feedback on our tracking page:
-https://pjrswagrooha.in/track?orderId=${order.orderId}
+https://pjrswagrooha.in/track?orderId=${order.orderId}&feedback=1
 
 For queries, call/WhatsApp us: +91 8125154114
  

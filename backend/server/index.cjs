@@ -698,6 +698,13 @@ try {
   dns.setServers(['8.8.8.8', '1.1.1.1']);
 } catch (e) { }
 
+// Helper: returns true if a coupon can be used unlimited times
+function isUnlimitedCoupon(coupon) {
+  if (!coupon) return false;
+  const code = String(coupon.code || '').trim().toUpperCase();
+  return coupon.isSingleUse === false || code === 'MEGHANAPJR';
+}
+
 if (mongoUri) {
   mongoose.connection.on('connected', () => { isMongoConnected = true; });
   mongoose.connection.on('reconnected', () => {
@@ -730,6 +737,12 @@ if (mongoUri) {
         },
         { upsert: true, new: true }
       ).catch(e => console.warn('WELCOME10 seed notice:', e.message));
+
+      // Ensure MEGHANAPJR is configured as an unlimited reusable coupon
+      Coupon.updateOne(
+        { code: 'MEGHANAPJR' },
+        { $set: { isSingleUse: false, isUsed: false } }
+      ).catch(e => console.warn('MEGHANAPJR update notice:', e.message));
     })
     .catch((err) => {
       console.error('❌ MongoDB connection error:', err.message);
@@ -1147,22 +1160,44 @@ async function finalizePaidOrder({
         : p
     );
 
-    // Mark applied coupon as used immediately (strictly one-time use)
+    // Handle applied coupon usage (single-use coupons marked used; unlimited coupons remain reusable)
     if (finalOrder.couponCode) {
       const cleanCode = finalOrder.couponCode.trim().toUpperCase();
       if (isMongoConnected) {
         try {
-          await Coupon.findOneAndUpdate(
-            { code: cleanCode },
-            { $set: { isUsed: true, usedInOrderId: finalOrder.orderId, usedAt: new Date() } }
-          );
-          console.log(`✅ Coupon ${cleanCode} marked as used for order ${finalOrder.orderId}`);
+          const existingCoupon = await Coupon.findOne({ code: cleanCode }).lean();
+          if (isUnlimitedCoupon(existingCoupon || { code: cleanCode })) {
+            await Coupon.findOneAndUpdate(
+              { code: cleanCode },
+              {
+                $set: { isUsed: false, isSingleUse: false, lastUsedAt: new Date(), lastUsedInOrderId: finalOrder.orderId },
+                $inc: { usageCount: 1 },
+              }
+            );
+            console.log(`♾️ Unlimited coupon ${cleanCode} applied for order ${finalOrder.orderId} (kept active)`);
+          } else {
+            await Coupon.findOneAndUpdate(
+              { code: cleanCode },
+              { $set: { isUsed: true, usedInOrderId: finalOrder.orderId, usedAt: new Date() } }
+            );
+            console.log(`✅ Coupon ${cleanCode} marked as used for order ${finalOrder.orderId}`);
+          }
         } catch (e) {
-          console.error('❌ Failed to mark coupon as used:', e.message);
+          console.error('❌ Failed to update coupon usage:', e.message);
         }
       } else {
         const c = coupons.find(c => c.code === cleanCode);
-        if (c) { c.isUsed = true; c.usedInOrderId = finalOrder.orderId; c.usedAt = new Date(); }
+        if (c) {
+          if (isUnlimitedCoupon(c)) {
+            c.isUsed = false;
+            c.isSingleUse = false;
+            c.usageCount = (c.usageCount || 0) + 1;
+            c.lastUsedAt = new Date();
+            c.lastUsedInOrderId = finalOrder.orderId;
+          } else {
+            c.isUsed = true; c.usedInOrderId = finalOrder.orderId; c.usedAt = new Date();
+          }
+        }
       }
     }
 
@@ -2113,8 +2148,9 @@ app.post('/api/coupons/validate', async (req, res) => {
     if (!coupon) return res.status(404).json({ success: false, error: 'Invalid coupon code. Please check and try again.' });
     if (!coupon.isActive) return res.status(400).json({ success: false, error: 'This coupon is no longer active.' });
 
-    // Strict one-time use enforcement
-    if (coupon.isUsed) {
+    // Strict one-time use enforcement (skip for unlimited coupons such as MEGHANAPJR)
+    const unlimited = isUnlimitedCoupon(coupon);
+    if (coupon.isUsed && !unlimited) {
       return res.status(400).json({
         success: false,
         error: 'This coupon has already been used. Each coupon is valid for one-time use only.'
@@ -2138,6 +2174,8 @@ app.post('/api/coupons/validate', async (req, res) => {
       discountType: coupon.discountType,
       discountValue: coupon.discountValue,
       discountAmount,
+      isSingleUse: !unlimited,
+      isUnlimited: unlimited,
       message: `Coupon applied! You save ₹${discountAmount}.`,
     });
   } catch (e) {
@@ -2162,9 +2200,10 @@ app.get('/api/coupons', async (req, res) => {
 // POST /api/coupons — Admin: manually create a coupon
 app.post('/api/coupons', async (req, res) => {
   try {
-    const { code, discountType, discountValue, minOrderValue, expiresAt } = req.body;
+    const { code, discountType, discountValue, minOrderValue, expiresAt, isSingleUse } = req.body;
     if (!code || !discountValue) return res.status(400).json({ error: 'code and discountValue are required.' });
     const cleanCode = code.trim().toUpperCase();
+    const singleUseFlag = cleanCode === 'MEGHANAPJR' ? false : (isSingleUse === false || isSingleUse === 'false' ? false : true);
     const newCoupon = {
       code: cleanCode,
       discountType: discountType || 'flat',
@@ -2172,6 +2211,7 @@ app.post('/api/coupons', async (req, res) => {
       minOrderValue: Number(minOrderValue) || 0,
       isActive: true,
       isUsed: false,
+      isSingleUse: singleUseFlag,
       expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       createdAt: new Date(),
     };
@@ -2184,6 +2224,28 @@ app.post('/api/coupons', async (req, res) => {
   } catch (e) {
     console.error('Error creating coupon:', e);
     return res.status(500).json({ error: 'Failed to create coupon: ' + e.message });
+  }
+});
+
+// PUT /api/coupons/:code/toggle-unlimited — Admin: switch coupon between 1-time use and unlimited uses
+app.put('/api/coupons/:code/toggle-unlimited', async (req, res) => {
+  try {
+    const cleanCode = req.params.code.trim().toUpperCase();
+    if (isMongoConnected) {
+      const coupon = await Coupon.findOne({ code: cleanCode });
+      if (!coupon) return res.status(404).json({ error: 'Coupon not found.' });
+      coupon.isSingleUse = !(coupon.isSingleUse !== false);
+      if (coupon.isSingleUse === false) coupon.isUsed = false;
+      await coupon.save();
+      return res.json({ success: true, isSingleUse: coupon.isSingleUse });
+    }
+    const c = coupons.find(c => c.code === cleanCode);
+    if (!c) return res.status(404).json({ error: 'Coupon not found.' });
+    c.isSingleUse = !(c.isSingleUse !== false);
+    if (c.isSingleUse === false) c.isUsed = false;
+    return res.json({ success: true, isSingleUse: c.isSingleUse });
+  } catch (e) {
+    return res.status(500).json({ error: 'Failed to update coupon usage type: ' + e.message });
   }
 });
 

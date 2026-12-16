@@ -74,7 +74,7 @@ interface CartContextType {
   grandTotal: number;
 
   // Coupon
-  appliedCoupon: { code: string; discountAmount: number; discountType: string; discountValue: number } | null;
+  appliedCoupon: { code: string; discountAmount: number; discountType: string; discountValue: number; isSingleUse?: boolean } | null;
   couponDiscount: number;
   couponInput: string;
   setCouponInput: (v: string) => void;
@@ -268,7 +268,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deliveryCharge = isFreeDelivery ? 0 : (cart.length > 0 ? selectedArea.charge : 0);
 
   // Coupon state
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountAmount: number; discountType: string; discountValue: number } | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountAmount: number; discountType: string; discountValue: number; isSingleUse?: boolean } | null>(null);
   const [couponInput, setCouponInput] = useState('');
   const [couponError, setCouponError] = useState('');
   const [couponLoading, setCouponLoading] = useState(false);
@@ -412,9 +412,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    // Strict one-time use client guard
+    // Strict one-time use client guard (skip for unlimited coupons like MEGHANAPJR)
     const usedList: string[] = JSON.parse(localStorage.getItem('swagrooha_used_coupons') || '[]');
-    if (usedList.includes(cleanCode)) {
+    if (cleanCode !== 'MEGHANAPJR' && usedList.includes(cleanCode)) {
       setCouponError('This coupon has already been used. Each coupon is valid for one-time use only.');
       return;
     }
@@ -434,6 +434,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           discountAmount: data.discountAmount,
           discountType: data.discountType,
           discountValue: data.discountValue,
+          isSingleUse: data.isSingleUse !== false,
         });
         setCouponError('');
         showToast(`🎟️ Coupon applied! ${data.discountType === 'percent' ? data.discountValue : 5}% OFF (−₹${data.discountAmount})`);
@@ -443,13 +444,14 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch {
       // Local fallback in case backend is offline or sleeping
-      if (cleanCode === 'WELCOME10' || cleanCode === 'WELCOME15' || cleanCode.startsWith('PJR5-') || cleanCode.startsWith('PJR10-') || cleanCode.startsWith('PJR15-') || cleanCode.startsWith('THANK')) {
+      if (cleanCode === 'MEGHANAPJR' || cleanCode === 'WELCOME10' || cleanCode === 'WELCOME15' || cleanCode.startsWith('PJR5-') || cleanCode.startsWith('PJR10-') || cleanCode.startsWith('PJR15-') || cleanCode.startsWith('THANK')) {
         const discountAmount = Math.round((billTotal * 5) / 100);
         setAppliedCoupon({
           code: cleanCode,
           discountAmount,
           discountType: 'percent',
           discountValue: 5,
+          isSingleUse: cleanCode !== 'MEGHANAPJR',
         });
         setCouponError('');
         showToast(`🎟️ Coupon applied! 5% OFF (−₹${discountAmount})`);
@@ -536,12 +538,16 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const rewardCouponCode = savedBackendOrder?.rewardCouponCode || options?.rewardCouponCode || null;
 
-    // Mark applied coupon as used locally so this device cannot reuse it
+    // Mark single-use applied coupon as used locally so this device cannot reuse it (skip unlimited coupons)
     if (fullOrder.couponCode) {
-      const usedList: string[] = JSON.parse(localStorage.getItem('swagrooha_used_coupons') || '[]');
-      if (!usedList.includes(fullOrder.couponCode.toUpperCase())) {
-        usedList.push(fullOrder.couponCode.toUpperCase());
-        localStorage.setItem('swagrooha_used_coupons', JSON.stringify(usedList));
+      const usedCode = fullOrder.couponCode.toUpperCase();
+      const isUnlimited = appliedCoupon?.isSingleUse === false || usedCode === 'MEGHANAPJR';
+      if (!isUnlimited) {
+        const usedList: string[] = JSON.parse(localStorage.getItem('swagrooha_used_coupons') || '[]');
+        if (!usedList.includes(usedCode)) {
+          usedList.push(usedCode);
+          localStorage.setItem('swagrooha_used_coupons', JSON.stringify(usedList));
+        }
       }
     }
 

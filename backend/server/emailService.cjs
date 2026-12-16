@@ -123,9 +123,12 @@ function generateReceiptHtml(order, isDelivered) {
       &#128274; Payment Status: ${paymentStatus} (VERIFIED &amp; CONFIRMED)
     </div>
 
-    <div style="text-align:center;">
+    ${isDelivered ? `<div style="text-align:center;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:18px;">
+      <p style="margin:0 0 10px;font-size:13px;font-weight:700;color:#92400e;">&#11088; How was your food? Share your feedback &amp; rating with us!</p>
+      <a href="https://pjrswagrooha.in/track?orderId=${order.orderId}&feedback=1" style="display:inline-block;background:#d97706;color:#fff;text-decoration:none;font-size:14px;font-weight:800;padding:12px 28px;border-radius:50px;">&#11088; Give Feedback &amp; Rate Order</a>
+    </div>` : `<div style="text-align:center;">
       <a href="https://pjrswagrooha.in/track?orderId=${order.orderId}" style="display:inline-block;background:#ea580c;color:#fff;text-decoration:none;font-size:14px;font-weight:800;padding:12px 28px;border-radius:50px;">&#128205; Track Your Order Live</a>
-    </div>
+    </div>`}
   </div>
 
   <div style="background:#f8fafc;padding:20px 24px;text-align:center;font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;">

@@ -127,7 +127,7 @@ export const AdminDashboard: React.FC = () => {
   // Coupon state
   const [coupons, setCoupons] = useState<any[]>([]);
   const [couponsLoading, setCouponsLoading] = useState(false);
-  const [couponForm, setCouponForm] = useState({ code: '', discountValue: '15', discountType: 'percent', minOrderValue: '200', expiresAt: '' });
+  const [couponForm, setCouponForm] = useState({ code: '', discountValue: '15', discountType: 'percent', minOrderValue: '200', expiresAt: '', isSingleUse: true });
   const [couponFormLoading, setCouponFormLoading] = useState(false);
 
   // Track which orders are currently being updated so we can show loading
@@ -1575,7 +1575,18 @@ export const AdminDashboard: React.FC = () => {
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-500"
                 />
               </div>
-              <div className="flex items-end">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-600">Usage Limit</label>
+                <select
+                  value={couponForm.isSingleUse ? 'single' : 'unlimited'}
+                  onChange={e => setCouponForm(p => ({ ...p, isSingleUse: e.target.value === 'single' }))}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-500"
+                >
+                  <option value="single">1-Time Use</option>
+                  <option value="unlimited">Unlimited Uses</option>
+                </select>
+              </div>
+              <div className="flex items-end col-span-2 sm:col-span-3">
                 <button
                   disabled={couponFormLoading || !couponForm.code.trim() || !couponForm.discountValue}
                   onClick={async () => {
@@ -1589,7 +1600,7 @@ export const AdminDashboard: React.FC = () => {
                       const data = await res.json();
                       if (res.ok && data.success) {
                         showToast(`🎟️ Coupon ${couponForm.code} created!`);
-                        setCouponForm({ code: '', discountValue: '5', discountType: 'percent', minOrderValue: '0', expiresAt: '' });
+                        setCouponForm({ code: '', discountValue: '5', discountType: 'percent', minOrderValue: '0', expiresAt: '', isSingleUse: true });
                         // Refresh list
                         const r2 = await fetch(`${API_BASE}/api/coupons`);
                         setCoupons(await r2.json());
@@ -1631,7 +1642,14 @@ export const AdminDashboard: React.FC = () => {
                     }`}>
                     <div className="flex items-center gap-3">
                       <div>
-                        <p className="font-black font-mono text-sm text-slate-900 tracking-widest">{c.code}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-black font-mono text-sm text-slate-900 tracking-widest">{c.code}</p>
+                          {(c.isSingleUse === false || c.code === 'MEGHANAPJR') && (
+                            <span className="text-[10px] font-black bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">
+                              ♾️ Unlimited{c.usageCount ? ` (${c.usageCount} used)` : ''}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-slate-500 font-semibold">
                           {c.discountType === 'percent' ? `${c.discountValue}% off` : `₹${c.discountValue} off`}
                           {c.minOrderValue > 0 ? ` • Min ₹${c.minOrderValue}` : ''}

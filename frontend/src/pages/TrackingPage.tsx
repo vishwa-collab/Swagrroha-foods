@@ -4,16 +4,16 @@ import { OrderPipeline } from '../components/OrderPipeline';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string) || 'https://swagrroha-foods.onrender.com';
 
-import { 
-  Search, 
-  PackageCheck, 
-  CheckCircle2, 
-  Clock, 
-  ChefHat, 
-  Package, 
-  Truck, 
-  Home, 
-  MapPin, 
+import {
+  Search,
+  PackageCheck,
+  CheckCircle2,
+  Clock,
+  ChefHat,
+  Package,
+  Truck,
+  Home,
+  MapPin,
   Phone,
   RefreshCw,
   ShoppingBag,
@@ -24,10 +24,10 @@ import {
 
 export const TrackingPage: React.FC = () => {
   const { currentOrder, trackedOrder, allOrders, fetchOrderForTracking, setActiveTab, submitReview } = useCart();
-  
+
   // Pick active order: trackedOrder || currentOrder || most recent placed order in allOrders
   const initialOrder = trackedOrder || currentOrder || (allOrders.length > 0 ? allOrders[0] : null);
-  
+
   const [searchQuery, setSearchQuery] = useState(initialOrder?.orderId || '');
   const [activeOrder, setActiveOrder] = useState<PlacedOrder | null>(initialOrder);
   const [loading, setLoading] = useState(false);
@@ -77,13 +77,22 @@ export const TrackingPage: React.FC = () => {
     }
   }, [allOrders, currentOrder, trackedOrder]);
 
-  // Reset review state when active order changes
+  // Reset review state when active order changes, and auto-scroll to feedback if ?feedback=1 or #feedback
   useEffect(() => {
     setSelectedStar(0);
     setHoveredStar(0);
     setReviewComment('');
     setReviewSubmitted(!!activeOrder?.review);
-  }, [activeOrder?.orderId]);
+
+    if (typeof window !== 'undefined' && activeOrder?.status === 'DELIVERED') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('feedback') === '1' || window.location.hash === '#feedback') {
+        setTimeout(() => {
+          document.getElementById('feedback-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+      }
+    }
+  }, [activeOrder?.orderId, activeOrder?.status]);
 
   // Live Auto-Poll every 5s — fetch DIRECTLY from Render API to always get latest admin status
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -173,7 +182,7 @@ export const TrackingPage: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      
+
       {/* Header */}
       <div className="text-center space-y-2">
         <span className="bg-emerald-100 text-emerald-800 font-extrabold text-xs px-3 py-1 rounded-full uppercase tracking-wider inline-flex items-center gap-1.5">
@@ -182,7 +191,7 @@ export const TrackingPage: React.FC = () => {
         </span>
         <h1 className="text-2xl sm:text-4xl font-black text-slate-900">Track your Swagruha order</h1>
         <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-          {activeOrder 
+          {activeOrder
             ? `Showing live status updates for Order #${activeOrder.orderId}`
             : 'Enter your Order ID or registered Mobile Number below to track.'
           }
@@ -193,7 +202,7 @@ export const TrackingPage: React.FC = () => {
       <div className="bg-white p-4 rounded-3xl shadow-swiggy border border-slate-100 max-w-xl mx-auto flex items-center gap-3">
         <div className="relative flex-grow">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input 
+          <input
             type="text"
             placeholder="Search another Order ID or Mobile Number..."
             value={searchQuery}
@@ -221,7 +230,7 @@ export const TrackingPage: React.FC = () => {
       {/* DIRECT ACTIVE ORDER TRACKING TIMELINE */}
       {activeOrder ? (
         <div className="space-y-8">
-          
+
           {/* Top Status Card */}
           <div className="bg-gradient-to-r from-slate-900 via-brand-950 to-slate-900 text-white p-6 sm:p-8 rounded-3xl shadow-2xl border border-brand-500/30 flex flex-col sm:flex-row items-center justify-between gap-6">
             <div>
@@ -249,11 +258,10 @@ export const TrackingPage: React.FC = () => {
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                 Auto Syncing Live
               </span>
-              <span className={`text-[11px] font-extrabold px-3 py-1 rounded-full border block ${
-                (activeOrder.paymentStatus === 'VERIFIED_PAID' || activeOrder.paymentStatus === 'PAID_VIA_UPI' || activeOrder.status !== 'PLACED')
+              <span className={`text-[11px] font-extrabold px-3 py-1 rounded-full border block ${(activeOrder.paymentStatus === 'VERIFIED_PAID' || activeOrder.paymentStatus === 'PAID_VIA_UPI' || activeOrder.status !== 'PLACED')
                   ? 'bg-emerald-900/60 text-emerald-300 border-emerald-500/50'
                   : 'bg-amber-900/60 text-amber-300 border-amber-500/50 animate-pulse'
-              }`}>
+                }`}>
                 {(activeOrder.paymentStatus === 'VERIFIED_PAID' || activeOrder.paymentStatus === 'PAID_VIA_UPI' || activeOrder.status !== 'PLACED')
                   ? '✅ Payment Verified'
                   : '⏳ Payment Pending Verification'
@@ -282,7 +290,7 @@ export const TrackingPage: React.FC = () => {
 
           {/* Order Details & Address Summary */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-            
+
             {/* Items Summary */}
             <div className="md:col-span-7 bg-white rounded-3xl p-6 shadow-swiggy border border-slate-100 space-y-4">
               <h4 className="font-extrabold text-slate-900 text-sm border-b border-slate-100 pb-2">Ordered Food Items</h4>
@@ -337,18 +345,17 @@ export const TrackingPage: React.FC = () => {
 
           {/* ⭐ RATING WIDGET — shown only when DELIVERED */}
           {activeOrder.status === 'DELIVERED' && (
-            <div className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-3xl p-6 sm:p-8 border-2 border-amber-200 shadow-md">
+            <div id="feedback-section" className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-3xl p-6 sm:p-8 border-2 border-amber-200 shadow-md">
               {reviewSubmitted || activeOrder.review ? (
                 <div className="text-center space-y-3">
                   <div className="flex justify-center gap-1 mb-2">
                     {[1, 2, 3, 4, 5].map(s => (
                       <Star
                         key={s}
-                        className={`w-7 h-7 ${
-                          s <= (activeOrder.review?.rating || selectedStar)
+                        className={`w-7 h-7 ${s <= (activeOrder.review?.rating || selectedStar)
                             ? 'text-amber-400 fill-amber-400'
                             : 'text-slate-300'
-                        }`}
+                          }`}
                       />
                     ))}
                   </div>
@@ -380,11 +387,10 @@ export const TrackingPage: React.FC = () => {
                         className="transition-transform hover:scale-125 active:scale-95"
                       >
                         <Star
-                          className={`w-10 h-10 transition-colors ${
-                            star <= (hoveredStar || selectedStar)
+                          className={`w-10 h-10 transition-colors ${star <= (hoveredStar || selectedStar)
                               ? 'text-amber-400 fill-amber-400'
                               : 'text-slate-300'
-                          }`}
+                            }`}
                         />
                       </button>
                     ))}
@@ -465,13 +471,12 @@ export const TrackingPage: React.FC = () => {
 
           <div className="space-y-4">
             {allOrders.map((ord) => (
-              <div 
+              <div
                 key={ord.orderId}
-                className={`p-4 rounded-2xl border transition-all text-xs space-y-3 ${
-                  activeOrder?.orderId === ord.orderId 
-                    ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20' 
+                className={`p-4 rounded-2xl border transition-all text-xs space-y-3 ${activeOrder?.orderId === ord.orderId
+                    ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
                     : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/60 pb-3">
                   <div>

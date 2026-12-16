@@ -1,14 +1,14 @@
 import React from 'react';
 import { useCart } from '../context/CartContext';
 import { DELIVERY_AREAS } from '../data/deliveryAreas';
-import { 
-  ShoppingBag, 
-  Trash2, 
-  Plus, 
-  Minus, 
-  MapPin, 
-  Truck, 
-  ArrowRight, 
+import {
+  ShoppingBag,
+  Trash2,
+  Plus,
+  Minus,
+  MapPin,
+  Truck,
+  ArrowRight,
   AlertCircle,
   Calendar,
   UtensilsCrossed,
@@ -21,14 +21,14 @@ import {
 import { PRODUCTS } from '../data/products';
 
 export const CartPage: React.FC = () => {
-  const { 
-    cart, 
-    updateQuantity, 
-    removeFromCart, 
-    selectedArea, 
-    setSelectedAreaById, 
-    subtotal, 
-    deliveryCharge, 
+  const {
+    cart,
+    updateQuantity,
+    removeFromCart,
+    selectedArea,
+    setSelectedAreaById,
+    subtotal,
+    deliveryCharge,
     originalDeliveryCharge,
     isFreeDelivery,
     grandTotal,
@@ -96,7 +96,7 @@ export const CartPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      
+
       {/* Page Title */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Review Your Cart</h1>
@@ -136,22 +136,20 @@ export const CartPage: React.FC = () => {
       )}
 
       {/* 🎟️ Top Coupon Status / Loyalty Announcement Banner */}
-      <div className={`rounded-2xl p-4 border shadow-sm flex items-start sm:items-center justify-between gap-4 transition-all ${
-        earnedCouponCode
-          ? 'bg-gradient-to-r from-emerald-50 via-teal-50 to-green-50 border-emerald-200 text-emerald-950'
-          : 'bg-gradient-to-r from-amber-50 via-orange-50/60 to-yellow-50 border-amber-200 text-amber-950'
-      }`}>
+
+      <div className={`rounded-2xl p-4 border shadow-sm flex items-start sm:items-center justify-between gap-4 transition-all ${earnedCouponCode
+        ? 'bg-gradient-to-r from-emerald-50 via-teal-50 to-green-50 border-emerald-200 text-emerald-950'
+        : 'bg-gradient-to-r from-amber-50 via-orange-50/60 to-yellow-50 border-amber-200 text-amber-950'
+        }`}>
         <div className="flex items-start sm:items-center gap-3.5">
-          <div className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 shadow-sm ${
-            earnedCouponCode ? 'bg-emerald-600 text-white shadow-emerald-500/20' : 'bg-gradient-to-br from-amber-500 to-brand-500 text-white shadow-amber-500/20'
-          }`}>
+          <div className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 shadow-sm ${earnedCouponCode ? 'bg-emerald-600 text-white shadow-emerald-500/20' : 'bg-gradient-to-br from-amber-500 to-brand-500 text-white shadow-amber-500/20'
+            }`}>
             {earnedCouponCode ? <Sparkles className="w-5 h-5" /> : <Tag className="w-5 h-5" />}
           </div>
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                earnedCouponCode ? 'bg-emerald-200 text-emerald-900 font-mono' : 'bg-amber-200 text-amber-950'
-              }`}>
+              <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${earnedCouponCode ? 'bg-emerald-200 text-emerald-900 font-mono' : 'bg-amber-200 text-amber-950'
+                }`}>
                 {earnedCouponCode ? 'Coupon Available' : 'Coupon Offer'}
               </span>
               <span className="text-xs font-bold text-slate-800">
@@ -186,15 +184,15 @@ export const CartPage: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-        
+
         {/* Left Column: Selected Cart Items */}
         <div className="md:col-span-7 space-y-4">
-          
+
           <div className="bg-white rounded-3xl p-6 shadow-swiggy border border-slate-100 space-y-4">
             <h2 className="font-extrabold text-slate-900 text-lg border-b border-slate-100 pb-3 flex items-center justify-between">
               <span>Selected Items ({cart.length})</span>
-              <button 
-                onClick={() => setActiveTab('products')} 
+              <button
+                onClick={() => setActiveTab('products')}
                 className="text-xs font-bold text-brand-600 hover:underline"
               >
                 + Add More Items
@@ -206,12 +204,12 @@ export const CartPage: React.FC = () => {
                 const lineTotal = item.unitPrice * item.quantity;
                 return (
                   <div key={item.cartItemId} className="py-4 flex items-center justify-between gap-4">
-                    
+
                     {/* Item Thumbnail & Info */}
                     <div className="flex items-center gap-3">
-                      <img 
-                        src={item.product.image} 
-                        alt={item.product.name} 
+                      <img
+                        src={item.product.image}
+                        alt={item.product.name}
                         className="w-16 h-16 object-cover rounded-2xl border border-slate-100 shadow-sm"
                       />
                       <div>
@@ -225,7 +223,7 @@ export const CartPage: React.FC = () => {
 
                     {/* Quantity Controls & Line Total */}
                     <div className="flex items-center gap-4">
-                      
+
                       {/* Increment / Decrement */}
                       <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
                         <button
@@ -273,7 +271,7 @@ export const CartPage: React.FC = () => {
             <div>
               <p className="font-extrabold text-amber-950">Scheduled 2–3 Day Fresh Delivery</p>
               <p className="text-amber-800 leading-relaxed">
-                Your order is estimated for <strong className="underline">{deliveryDateInfo.formattedDate}</strong> ({deliveryDateInfo.dayOfWeekName}). 
+                Your order is estimated for <strong className="underline">{deliveryDateInfo.formattedDate}</strong> ({deliveryDateInfo.dayOfWeekName}).
                 We prepare all food items fresh in small batches maintaining a 2–3 day preparation gap.
               </p>
             </div>
@@ -283,9 +281,9 @@ export const CartPage: React.FC = () => {
 
         {/* Right Column: Area Selection & Order Summary */}
         <div className="md:col-span-5 space-y-6">
-          
+
           <div className="bg-white rounded-3xl p-6 shadow-swiggy border border-slate-100 space-y-6">
-            
+
             {/* AREA SELECTION DROPDOWN (VERY IMPORTANT) */}
             <div className="space-y-3">
               <label className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
@@ -349,15 +347,15 @@ export const CartPage: React.FC = () => {
                       {appliedCoupon
                         ? '5% OFF Coupon Applied!'
                         : earnedCouponCode
-                        ? '5% OFF Coupon Available! (Min ₹200 reached)'
-                        : '5% OFF Coupon Available After 1 Successful Order'}
+                          ? '5% OFF Coupon Available! (Min ₹200 reached)'
+                          : '5% OFF Coupon Available After 1 Successful Order'}
                     </p>
                     <p className="text-[11px] text-emerald-700 font-semibold">
                       {appliedCoupon
                         ? `Coupon ${appliedCoupon.code} applied (1-time use)`
                         : earnedCouponCode
-                        ? `Coupon ${earnedCouponCode} unlocked from your 1st order!`
-                        : 'Complete this order to receive your 5% OFF coupon code for your next order (Min ₹200)'}
+                          ? `Coupon ${earnedCouponCode} unlocked from your 1st order!`
+                          : 'Complete this order to receive your 5% OFF coupon code for your next order (Min ₹200)'}
                     </p>
                   </div>
                 </div>
@@ -378,7 +376,7 @@ export const CartPage: React.FC = () => {
             {/* Price Breakdown */}
             <div className="space-y-3 pt-3 border-t border-slate-100">
               <h3 className="font-extrabold text-slate-900 text-sm">Bill Details</h3>
-              
+
               <div className="flex justify-between text-xs text-slate-600">
                 <span>Items Subtotal</span>
                 <span className="font-bold text-slate-900">₹{subtotal}</span>
@@ -425,13 +423,13 @@ export const CartPage: React.FC = () => {
               ) : appliedCoupon ? (
                 <div className="flex items-center justify-between bg-gradient-to-r from-emerald-50 to-teal-50 border-2 border-emerald-300 rounded-2xl px-4 py-3 shadow-sm animate-fade-up">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center shadow-md shadow-emerald-400/30 animate-bounce" style={{animationDuration: '2s'}}>
+                    <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center shadow-md shadow-emerald-400/30 animate-bounce" style={{ animationDuration: '2s' }}>
                       <CheckCircle2 className="w-4 h-4 text-white" />
                     </div>
                     <div>
                       <p className="text-xs font-black text-emerald-800 font-mono tracking-wider">{appliedCoupon.code}</p>
                       <p className="text-[10px] text-emerald-700 font-semibold">
-                        {appliedCoupon.discountType === 'percent' ? `${appliedCoupon.discountValue}% OFF` : ''} • 🎉 Saving ₹{couponDiscount}! (1-Time)
+                        {appliedCoupon.discountType === 'percent' ? `${appliedCoupon.discountValue}% OFF` : ''} • 🎉 Saving ₹{couponDiscount}! ({appliedCoupon.isSingleUse === false ? 'Unlimited' : '1-Time'})
                       </p>
                     </div>
                   </div>
